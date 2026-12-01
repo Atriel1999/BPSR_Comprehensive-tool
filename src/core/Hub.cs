@@ -71,6 +71,8 @@ namespace Stellar.EliteTarget
             HudElement root = new ColumnElement(new HudElement[]
             {
                 new RowElement(new HudElement[] { new ImageElement(() => Png("banner.png"), 416, 64) }, 0f, RowJustify.Center),
+                UpdateRow(),
+                UpdateNoteRow(),
                 cards,
             }, 10f);
 

@@ -10,8 +10,14 @@
 | 길드 납품 | 오늘 고가(+50%) 품목으로 2만 채우는 가장 싼 조합 추천 → 확인 2번 → 거래소 구매 → 넣기 → 출발. 가방의 물고기는 무료로 먼저 사용 |
 
 ## 설치
-1. `Stellar.Toolkit.dll` 을 `게임폴더/stellar/plugins/toolkit/` 에 넣습니다.
+1. [Releases](https://github.com/Atriel1999/bpsr_comprehensive-tool/releases) 에서 `Stellar.Toolkit.dll` 을 받아 `게임폴더/stellar/plugins/toolkit/` 에 넣습니다.
 2. 게임 실행 → 런처의 **종합툴**.
+
+## 업데이트와 서명
+- `Stellar.Toolkit.dll` 은 **로더**입니다. 실제 기능(코어)은 로더 안에 들어 있고, 업데이트로 받은 코어는 같은 폴더의 `core.bin` / `core.sig` 로 저장됩니다.
+- 게임에 들어오면 GitHub 최신 Release 를 한 번 확인합니다. 새 버전이 있으면 종합툴 메뉴에 **[업데이트]** 가 뜨고, 누르면 받아서 다음 접속 때 적용됩니다.
+- 코어는 개발자 PC 에만 있는 비밀 열쇠로 서명되어 있고, 로더와 코어 안의 공개 열쇠(ECDSA P-256)로 서명이 맞을 때만 실행합니다. 서명이 틀리면 로더에 내장된 코어를 씁니다.
+- 받는 주소는 github.com 계열(HTTPS)만 허용합니다.
 
 ## 서버에 보내는 요청
 읽기 외에 서버로 요청을 보내는 곳은 아래뿐이며, 게임 화면에서 사람이 누를 때 보내는 것과 같은 함수를 같은 값으로 부릅니다.
@@ -21,7 +27,13 @@
   - 루노 부족·이미 납품함·거래소 가격이 계산보다 비쌈·매물 부족이면 멈춥니다.
 
 ## 빌드
-`build.sh` 상단 주석의 참조 DLL 경로(DOTNET_REFS, STELLAR_ABS, BEPINEX, CSC)를 지정하고 실행합니다. 게임/프레임워크 DLL은 저장소에 포함하지 않습니다.
+`build.sh` 상단 주석의 경로(DOTNET_REFS, STELLAR_ABS, BEPINEX, CSC, SIGN_KEY)를 지정하고 실행합니다. 코어 빌드 → `sign.py` 로 서명 → 로더 빌드 순서입니다. 게임/프레임워크 DLL과 서명 비밀 열쇠는 저장소에 포함하지 않습니다.
+
+```
+src/core/    실제 기능 (Stellar.Toolkit.Core → core.bin)
+src/loader/  로더 (Stellar.Toolkit.dll)
+src/shared/  서명 확인 (로더·코어 공용)
+```
 
 ## 그림
 `art/art.py` 로 배너와 아이콘(src/*.png)을 다시 만들 수 있습니다 (Pillow, Noto Sans CJK 필요).

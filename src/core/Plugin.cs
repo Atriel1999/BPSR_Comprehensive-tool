@@ -20,7 +20,7 @@ namespace Stellar.EliteTarget
     /// </summary>
     public sealed partial class Plugin : IStellarPlugin, IDisposable
     {
-        private const string Version = "3.2.3";
+        private const string Version = "3.3.0";
         private const string Title = "극한 엘리트타겟";
         private const string FieldTitle = "필드 방치 위치고정";
         private const string HubTitle = "종합툴";
@@ -69,9 +69,31 @@ end)
         // ---- 언어: Stellar 언어 설정(기본 '게임 따라감')을 따른다. 한국어는 원문, 그 외는 Lang.*.json ----
         private string _uiLang = "";
         private string CurLang() { try { return _s.Localization.Language ?? ""; } catch { return ""; } }
+        // 번역은 코어 안의 Lang.*.json 을 직접 읽는다 (코어만 업데이트해도 번역이 같이 바뀌게)
+        private static readonly Dictionary<string, Dictionary<string, string>?> _cat = new();
+        private static Dictionary<string, string>? Catalog(string lang)
+        {
+            if (_cat.TryGetValue(lang, out var d)) return d;
+            d = null;
+            try
+            {
+                using var st = typeof(Plugin).Assembly.GetManifestResourceStream("Lang." + lang + ".json");
+                if (st != null) { using var r = new StreamReader(st); d = MiniJson.FlatObject(r.ReadToEnd()); }
+            }
+            catch { }
+            _cat[lang] = d;
+            return d;
+        }
         private string L(string ko)
         {
-            try { return _s.Localization.Language == "ko" ? ko : _s.Localization.T(ko); }
+            try
+            {
+                string lang = _s.Localization.Language ?? "";
+                if (lang == "ko" || lang.Length == 0) return ko;
+                var c = Catalog(lang);
+                if (c != null && c.TryGetValue(ko, out var v)) return v;
+                return _s.Localization.T(ko);
+            }
             catch { return ko; }
         }
         private string F(string ko, params object[] a)
@@ -216,7 +238,7 @@ end)
                 if (now < _nextTick) return;
                 _nextTick = now + TickMs;
 
-                if (!_uiBuilt) { _uiBuilt = true; LoadConfig(); try { _life = new Life(_s, L); _life.Init(); } catch (Exception ex) { _s.Log.Warning("[종합툴] 생활 수익 창 실패: " + ex.Message); } try { _guild = new Guild(_s, L, () => _life?.Rate ?? 0); _guild.Init(); } catch (Exception ex) { _s.Log.Warning("[종합툴] 길드 납품 창 실패: " + ex.Message); } BuildUi(); RegisterHotkeys(); Guard.Install(_s); _uiLang = CurLang(); }
+                if (!_uiBuilt) { _uiBuilt = true; LoadConfig(); try { _life = new Life(_s, L); _life.Init(); } catch (Exception ex) { _s.Log.Warning("[종합툴] 생활 수익 창 실패: " + ex.Message); } try { _guild = new Guild(_s, L, () => _life?.Rate ?? 0); _guild.Init(); } catch (Exception ex) { _s.Log.Warning("[종합툴] 길드 납품 창 실패: " + ex.Message); } BuildUi(); RegisterHotkeys(); Guard.Install(_s); _uiLang = CurLang(); try { CheckUpdate(); } catch { } }
 
                 bool inWorld = false, loading = false;
                 try { inWorld = _s.ClientState.Phase == GamePhase.World; } catch { }
