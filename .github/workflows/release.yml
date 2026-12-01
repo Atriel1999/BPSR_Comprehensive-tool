@@ -19,9 +19,15 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then test "$VER" = "${GITHUB_REF_NAME#v}"; fi
           test "$(sed -n 3p dist/core.sig)" = "$(sha256sum dist/core.bin | cut -d' ' -f1)"
           echo "TAG=v$VER" >> "$GITHUB_ENV"
-      - name: Release 만들기
+      - name: Release 만들기 (이미 있으면 파일만 교체)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$TAG" --target "$GITHUB_SHA" --title "종합툴 $TAG" --notes-file dist/NOTES.md \
-            dist/Stellar.Toolkit.dll dist/core.bin dist/core.sig "dist/종합툴_설치.cmd"
+          FILES="dist/Stellar.Toolkit.dll dist/core.bin dist/core.sig dist/Toolkit_Install.cmd"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            for a in $(gh release view "$TAG" --json assets -q '.assets[].name'); do gh release delete-asset "$TAG" "$a" -y; done
+            gh release edit "$TAG" --notes-file dist/NOTES.md
+            gh release upload "$TAG" $FILES
+          else
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "종합툴 $TAG" --notes-file dist/NOTES.md $FILES
+          fi

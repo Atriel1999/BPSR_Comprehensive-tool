@@ -12,7 +12,7 @@
 ## 설치
 **스텔라 런처가 설치되어 있고 게임이 연결되어 있어야 합니다.**
 
-- 간단 설치: [Releases](https://github.com/Atriel1999/bpsr_comprehensive-tool/releases) 에서 `종합툴_설치.cmd` 를 받아 실행 → 스텔라 런처에 연결된 게임 목록에서 설치할 게임을 고름(여러 개 가능) → 최신 `Stellar.Toolkit.dll` 을 받아 각 게임의 `stellar\plugins\toolkit\` 에 넣습니다. 게임은 꺼 두세요.
+- 간단 설치: [Releases](https://github.com/Atriel1999/bpsr_comprehensive-tool/releases) 에서 `Toolkit_Install.cmd` 를 받아 실행 → 스텔라 런처에 연결된 게임 목록에서 설치할 게임을 고름(여러 개 가능) → 최신 `Stellar.Toolkit.dll` 을 받아 각 게임의 `stellar\plugins\toolkit\` 에 넣습니다. 게임은 꺼 두세요.
 - 직접 설치: `Stellar.Toolkit.dll` 을 `게임폴더\stellar\plugins\toolkit\` 에 넣습니다.
 
 게임 실행 → 런처의 **종합툴**.
