@@ -10,8 +10,12 @@
 | 길드 납품 | 오늘 고가(+50%) 품목으로 2만 채우는 가장 싼 조합 추천 → 확인 2번 → 거래소 구매 → 넣기 → 출발. 가방의 물고기는 무료로 먼저 사용 |
 
 ## 설치
-1. [Releases](https://github.com/Atriel1999/bpsr_comprehensive-tool/releases) 에서 `Stellar.Toolkit.dll` 을 받아 `게임폴더/stellar/plugins/toolkit/` 에 넣습니다.
-2. 게임 실행 → 런처의 **종합툴**.
+**스텔라 런처가 설치되어 있고 게임이 연결되어 있어야 합니다.**
+
+- 간단 설치: [Releases](https://github.com/Atriel1999/bpsr_comprehensive-tool/releases) 에서 `종합툴_설치.cmd` 를 받아 실행 → 스텔라 런처에 연결된 게임 목록에서 설치할 게임을 고름(여러 개 가능) → 최신 `Stellar.Toolkit.dll` 을 받아 각 게임의 `stellar\plugins\toolkit\` 에 넣습니다. 게임은 꺼 두세요.
+- 직접 설치: `Stellar.Toolkit.dll` 을 `게임폴더\stellar\plugins\toolkit\` 에 넣습니다.
+
+게임 실행 → 런처의 **종합툴**.
 
 ## 업데이트와 서명
 - `Stellar.Toolkit.dll` 은 **로더**입니다. 실제 기능(코어)은 로더 안에 들어 있고, 업데이트로 받은 코어는 같은 폴더의 `core.bin` / `core.sig` 로 저장됩니다.
@@ -30,6 +34,7 @@
 `build.sh` 상단 주석의 경로(DOTNET_REFS, STELLAR_ABS, BEPINEX, CSC, SIGN_KEY)를 지정하고 실행합니다. 코어 빌드 → `sign.py` 로 서명 → 로더 빌드 순서입니다. 게임/프레임워크 DLL과 서명 비밀 열쇠는 저장소에 포함하지 않습니다.
 
 ```
+installer/   설치 파일 (cmd + PowerShell, 스텔라 런처 설정에서 게임 경로를 읽음)
 src/core/    실제 기능 (Stellar.Toolkit.Core → core.bin)
 src/loader/  로더 (Stellar.Toolkit.dll)
 src/shared/  서명 확인 (로더·코어 공용)
