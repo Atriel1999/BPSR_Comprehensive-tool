@@ -74,23 +74,24 @@ foreach ($i in $list.CheckedIndices) { $chosen += $clients[$i] }
 if ($chosen.Count -eq 0) { Msg '선택한 게임이 없어요.' 'Warning'; return }
 
 # 3) 최신 종합툴 받기 (실패하면 옆의 파일)
-$dll = $null; $ver = ''
+$dll = $null; $ver = ''; $err = ''
 try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    $rel = Invoke-RestMethod -UseBasicParsing -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers @{ 'User-Agent' = 'BPSR-Toolkit-Installer' }
+    $ProgressPreference = 'SilentlyContinue'
+    $rel = Invoke-RestMethod -UseBasicParsing -Uri "https://api.github.com/repos/$Repo/releases/latest" -UserAgent 'BPSR-Toolkit-Installer'
     $asset = @($rel.assets) | Where-Object { $_.name -eq 'Stellar.Toolkit.dll' } | Select-Object -First 1
     if ($asset) {
         $tmp = Join-Path $env:TEMP 'Stellar.Toolkit.dll'
-        Invoke-WebRequest -UseBasicParsing -Uri $asset.browser_download_url -OutFile $tmp -Headers @{ 'User-Agent' = 'BPSR-Toolkit-Installer' }
+        Invoke-WebRequest -UseBasicParsing -Uri $asset.browser_download_url -OutFile $tmp -UserAgent 'BPSR-Toolkit-Installer'
         $dll = $tmp; $ver = [string]$rel.tag_name
     }
-} catch { }
+} catch { $err = $_.Exception.Message }
 if (-not $dll) {
     $local = Join-Path (Split-Path -Parent $f) 'Stellar.Toolkit.dll'
     if (Test-Path -LiteralPath $local) { $dll = $local; $ver = '(옆의 파일)' }
 }
 if (-not $dll) {
-    Msg "종합툴 파일을 받지 못했어요.`n인터넷 연결을 확인하거나, Releases 에서 Stellar.Toolkit.dll 을 받아 이 설치 파일 옆에 두고 다시 실행해 주세요." 'Error'
+    Msg "종합툴 파일을 받지 못했어요.`n인터넷 연결을 확인하거나, Releases 에서 Stellar.Toolkit.dll 을 받아 이 설치 파일 옆에 두고 다시 실행해 주세요.`n`n($err)" 'Error'
     return
 }
 
