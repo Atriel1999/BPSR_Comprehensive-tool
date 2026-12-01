@@ -1,0 +1,23 @@
+# 태그(v*)를 올리면 dist/ 의 파일(서명된 코어 포함)로 Release 를 만든다.
+# 빌드·서명은 개발자 PC 쪽에서 하고 결과만 dist/ 에 커밋한다 (서명 열쇠는 GitHub 에 두지 않음).
+name: release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 서명 확인 (core.sig 의 버전 = 태그)
+        run: |
+          test "$(sed -n 2p dist/core.sig)" = "${GITHUB_REF_NAME#v}"
+          test "$(sed -n 3p dist/core.sig)" = "$(sha256sum dist/core.bin | cut -d' ' -f1)"
+      - name: Release 만들기
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --title "종합툴 $GITHUB_REF_NAME" --notes-file dist/NOTES.md \
+            dist/Stellar.Toolkit.dll dist/core.bin dist/core.sig "dist/종합툴_설치.cmd"
