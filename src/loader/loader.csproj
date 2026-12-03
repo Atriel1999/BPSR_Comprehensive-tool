@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Windows build of the loader. Embeds ../../out/core.bin + core.sig (signed core). -->
+  <PropertyGroup>
+    <AssemblyName>Stellar.Toolkit</AssemblyName>
+    <GenerateAssemblyInfo>False</GenerateAssemblyInfo>
+    <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
+    <TargetFramework>net6.0</TargetFramework>
+    <LangVersion>12.0</LangVersion>
+    <Nullable>enable</Nullable>
+    <RootNamespace />
+    <GameDir Condition="'$(GameDir)' == ''">C:\Program Files (x86)\Steam\steamapps\common\星痕</GameDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\shared\*.cs" />
+    <EmbeddedResource Include="..\..\out\core.bin" LogicalName="core.bin" />
+    <EmbeddedResource Include="..\..\out\core.sig" LogicalName="core.sig" />
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="Stellar.Abstractions"><HintPath>$(GameDir)\BepInEx\plugins\Stellar.Framework\Stellar.Abstractions.dll</HintPath></Reference>
+  </ItemGroup>
+</Project>

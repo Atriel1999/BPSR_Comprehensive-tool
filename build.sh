@@ -16,7 +16,7 @@ mkdir -p out
 REFS=""; for f in "$DOTNET_REFS"/*.dll; do REFS="$REFS -r:$f"; done
 OPTS="-nologo -noconfig -nostdlib+ -target:library -optimize+ -nullable:enable -langversion:latest -deterministic -nowarn:CS8600,CS8603,CS8604,CS8618,CS8625,CS8602,CS8601,CS8632,CS0414"
 # 1) 코어
-RES=""; for f in src/core/*.png src/core/Lang.*.json; do RES="$RES -resource:$f,$(basename "$f")"; done
+RES=""; for f in src/core/*.png src/core/Lang.*.json src/core/chest_maps.txt; do RES="$RES -resource:$f,$(basename "$f")"; done
 dotnet "$CSC" $OPTS -out:out/core.bin $RES $REFS \
   -r:"$STELLAR_ABS" -r:"$HARMONY" -r:"$BEPINEX/interop/UnityEngine.CoreModule.dll" \
   -r:"$BEPINEX/interop/Il2Cppmscorlib.dll" -r:"$BEPINEX/core/Il2CppInterop.Runtime.dll" \

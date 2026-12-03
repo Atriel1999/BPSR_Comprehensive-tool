@@ -2,466 +2,977 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using Stellar.Abstractions.Domain;
-using Stellar.Abstractions.Plugins;
 using Stellar.Abstractions.Services;
 
-namespace Stellar.EliteTarget
+namespace Stellar.EliteTarget;
+
+internal sealed class GameApi
 {
-    /// <summary>한 마리 몬스터의 스냅샷.</summary>
-    internal readonly struct Mob
-    {
-        public readonly long Uuid;
-        public readonly int ConfigId;
-        public readonly string Name;
-        public readonly string Rank;     // "보스" / "엘리트" / "일반"
-        public readonly long Hp;
-        public readonly long MaxHp;
-        public readonly float Distance;  // 내 캐릭터와의 거리 (m), 위치를 못 읽으면 -1
-        public readonly float X, Y, Z;
+	private sealed class MyPos
+	{
+		public bool HasT;
 
-        public Mob(long uuid, int configId, string name, string rank, long hp, long maxHp, float distance, float x, float y, float z)
-        {
-            Uuid = uuid; ConfigId = configId; Name = name; Rank = rank; Hp = hp; MaxHp = maxHp;
-            Distance = distance; X = x; Y = y; Z = z;
-        }
+		public bool HasR;
 
-        public bool IsBoss => Rank == "보스";
-        public bool IsElite => Rank == "엘리트";
-    }
+		public Position3D T;
 
-    /// <summary>
-    /// 게임 내부(IL2CPP) 객체를 리플렉션으로 읽는 부분.
-    /// 쓰는 게임 이름: Panda.ZGame.ZEntityMgr(MonsterDict/BossDict/GetEntity), Panda.ZGame.ZEntity(GetAttr/IsBoss/IsElite/entRow_),
-    /// Zproto.EAttrType(10=설정ID, 11310=HP, 11320=최대HP), Bokura.MonsterTableBase(이름), Panda.ZGame.EntityAttrExtensions.GetCampWithPlayer(적대 여부),
-    /// Panda.ZGame.ZWorld.LockTargetUuid, Panda.ZGame.TargetComp(ForceSetTarget/LockTargetOrCancel/CancelLock).
-    /// </summary>
-    internal sealed class GameApi
-    {
-        private const int AttrId = 10;
-        private const int AttrHp = 11310;
-        private const int AttrMaxHp = 11320;
-        private const int CampHostile = 1;
-        private const int CampNeutral = 2;
+		public Position3D R;
+	}
 
-        private readonly IPluginServices _s;
-        private bool _resolved;
-        public bool Ok { get; private set; }
-        public bool CanTarget { get; private set; }
-        public string Problem { get; private set; } = "";
+	private const int AttrId = 10;
 
-        private PropertyInfo? _mgrInstance;
-        private MethodInfo? _getEntity;
-        private Func<object, object?>? _monsterDict, _bossDict;
-        private MethodInfo? _getAttrLong;
-        private object? _attrId, _attrHp, _attrMaxHp;
-        private PropertyInfo? _isBoss, _isElite, _baseId, _model, _goComp, _goPos;
-        private bool _goPosResolved;
-        private FieldInfo? _entRow;
-        private Type? _entRowType;
-        private PropertyInfo? _entRowId;
-        private FieldInfo? _entRowBase;
-        private MethodInfo? _monGetTable, _monTryGet;
-        private PropertyInfo? _monName;
-        private object? _monTable;
-        private MethodInfo? _camp;
-        private Type? _zworld;
-        private PropertyInfo? _zworldInstance, _lockUuid;
-        private Type? _targetCompType;
-        private MethodInfo? _getComponentGeneric, _getTargetComp, _forceSetTarget, _lockOrCancel, _cancelLock;
+	private const int AttrHp = 11310;
 
-        private readonly Dictionary<int, string> _nameCache = new();
-        private readonly HashSet<long> _seen = new();
+	private const int AttrMaxHp = 11320;
 
-        public GameApi(IPluginServices services) { _s = services; }
+	private const int CampHostile = 1;
 
-        // ------------------------------------------------------------------
-        public bool Ensure()
-        {
-            if (_resolved) return Ok;
-            _resolved = true;
-            try
-            {
-                Type? mgr = StellarInterop.FindType("Panda.ZGame.ZEntityMgr");
-                Type? ent = StellarInterop.FindType("Panda.ZGame.ZEntity");
-                Type? attr = StellarInterop.FindType("Zproto.EAttrType");
-                if (mgr == null || ent == null || attr == null) { Problem = "게임 타입을 찾지 못함"; return false; }
+	private const int CampNeutral = 2;
 
-                _mgrInstance = mgr.GetProperty("Instance", BindingFlags.Static | BindingFlags.Public | BindingFlags.FlattenHierarchy);
-                foreach (var m in mgr.GetMethods(BindingFlags.Instance | BindingFlags.Public))
-                {
-                    var ps = m.GetParameters();
-                    if (m.Name == "GetEntity" && ps.Length == 1 && ps[0].ParameterType == typeof(long)) { _getEntity = m; break; }
-                }
-                _monsterDict = Member(mgr, "MonsterDict", "monsterDict_");
-                _bossDict = Member(mgr, "BossDict", "bossDict_");
+	private readonly IPluginServices _s;
 
-                foreach (var m in ent.GetMethods(BindingFlags.Instance | BindingFlags.Public))
-                {
-                    if (m.Name != "GetAttr" || !m.IsGenericMethodDefinition) continue;
-                    var ps = m.GetParameters();
-                    if (ps.Length == 2 && ps[0].ParameterType == attr && ps[1].ParameterType == typeof(bool))
-                    {
-                        _getAttrLong = m.MakeGenericMethod(typeof(long));
-                        break;
-                    }
-                }
-                _attrId = Enum.ToObject(attr, AttrId);
-                _attrHp = Enum.ToObject(attr, AttrHp);
-                _attrMaxHp = Enum.ToObject(attr, AttrMaxHp);
-                _isBoss = ent.GetProperty("IsBoss", BindingFlags.Instance | BindingFlags.Public);
-                _isElite = ent.GetProperty("IsElite", BindingFlags.Instance | BindingFlags.Public);
-                _baseId = ent.GetProperty("BaseId", BindingFlags.Instance | BindingFlags.Public);
-                _entRow = ent.GetField("entRow_", BindingFlags.Instance | BindingFlags.NonPublic);
-                _model = ent.GetProperty("Model", BindingFlags.Instance | BindingFlags.Public);
-                Type? model = StellarInterop.FindType("Panda.ZGame.ZModel");
-                if (model != null) _goComp = model.GetProperty("ModelGoComp", BindingFlags.Instance | BindingFlags.Public);
+	private bool _resolved;
 
-                Type? mon = StellarInterop.FindType("Bokura.MonsterTableBase");
-                if (mon != null)
-                {
-                    foreach (var m in mon.GetMethods(BindingFlags.Static | BindingFlags.Public))
-                    {
-                        var ps = m.GetParameters();
-                        if (m.Name == "GetTable" && ps.Length == 1 && ps[0].ParameterType == typeof(bool)) { _monGetTable = m; break; }
-                    }
-                    _monName = mon.GetProperty("Name", BindingFlags.Instance | BindingFlags.Public);
-                }
+	private PropertyInfo? _mgrInstance;
 
-                Type? ext = StellarInterop.FindType("Panda.ZGame.EntityAttrExtensions");
-                if (ext != null)
-                    foreach (var m in ext.GetMethods(BindingFlags.Static | BindingFlags.Public))
-                        if (m.Name == "GetCampWithPlayer" && m.GetParameters().Length == 1) { _camp = m; break; }
+	private MethodInfo? _getEntity;
 
-                _zworld = StellarInterop.FindType("Panda.ZGame.ZWorld");
-                if (_zworld != null)
-                {
-                    _zworldInstance = _zworld.GetProperty("Instance", BindingFlags.Static | BindingFlags.Public | BindingFlags.FlattenHierarchy);
-                    _lockUuid = _zworld.GetProperty("LockTargetUuid", BindingFlags.Instance | BindingFlags.Public);
-                }
+	private Func<object, object?>? _monsterDict;
 
-                _targetCompType = StellarInterop.FindType("Panda.ZGame.TargetComp");
-                if (_targetCompType != null)
-                {
-                    foreach (var m in _targetCompType.GetMethods(BindingFlags.Instance | BindingFlags.Public))
-                    {
-                        var ps = m.GetParameters();
-                        if (m.Name == "ForceSetTarget" && ps.Length == 1 && ps[0].ParameterType == typeof(long)) _forceSetTarget = m;
-                        else if (m.Name == "LockTargetOrCancel" && ps.Length == 0) _lockOrCancel = m;
-                        else if (m.Name == "CancelLock" && ps.Length == 0) _cancelLock = m;
-                    }
-                }
-                for (Type? t = ent; t != null && _getComponentGeneric == null; t = t.BaseType)
-                    foreach (var m in t.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
-                        if (m.Name == "GetComponent" && m.IsGenericMethodDefinition && m.GetParameters().Length == 0) { _getComponentGeneric = m; break; }
-                if (_getComponentGeneric != null && _targetCompType != null)
-                    _getTargetComp = _getComponentGeneric.MakeGenericMethod(_targetCompType);
+	private Func<object, object?>? _bossDict;
 
-                Ok = _mgrInstance != null && _getEntity != null && _getAttrLong != null && _monsterDict != null;
-                CanTarget = _getTargetComp != null && _forceSetTarget != null && _lockOrCancel != null && _cancelLock != null;
-                if (!Ok) Problem = $"몬스터 목록 API 없음 (getEntity={_getEntity != null} getAttr={_getAttrLong != null} dict={_monsterDict != null})";
-                else if (!CanTarget) Problem = "타겟 지정 API를 찾지 못함 (목록만 동작)";
-                _s.Log.Info($"[EliteTarget] api ok={Ok} target={CanTarget} camp={_camp != null} names={_monGetTable != null}");
-                return Ok;
-            }
-            catch (Exception ex)
-            {
-                Problem = "API 확인 중 오류: " + ex.Message;
-                _s.Log.Warning("[EliteTarget] " + Problem);
-                return false;
-            }
-        }
+	private MethodInfo? _getAttrLong;
 
-        private static Func<object, object?>? Member(Type t, string prop, string field)
-        {
-            const BindingFlags F = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-            MethodInfo? g = t.GetProperty(prop, F)?.GetGetMethod(true) ?? t.GetMethod("get_" + prop, F);
-            if (g != null) return o => g.Invoke(o, null);
-            FieldInfo? f = t.GetField(field, F);
-            if (f != null) return o => f.GetValue(o);
-            return null;
-        }
+	private object? _attrId;
 
-        private object? Manager() { try { return _mgrInstance?.GetValue(null) ?? StellarInterop.GetSingleton(_mgrInstance?.DeclaringType); } catch { return null; } }
-        private object? Entity(object mgr, long uuid) { try { return _getEntity!.Invoke(mgr, new object[] { uuid }); } catch { return null; } }
-        private long Attr(object ent, object? box)
-        {
-            if (box == null || _getAttrLong == null) return 0;
-            try { return Convert.ToInt64(_getAttrLong.Invoke(ent, new object[] { box, true })); } catch { return 0; }
-        }
-        private static bool Bool(object ent, PropertyInfo? p) { try { return p != null && p.GetValue(ent) is bool b && b; } catch { return false; } }
+	private object? _attrHp;
 
-        // ------------------------------------------------------------------
-        /// <summary>
-        /// 주변 몬스터를 읽는다. onlyEliteBoss 면 엘리트/보스만 HP·이름을 읽는다 (일반 몹은 등급만 보고 건너뜀 → 가볍다).
-        /// maxDistance &lt;= 0 이면 거리 제한 없음.
-        /// </summary>
-        public void Scan(List<Mob> output, bool onlyEliteBoss, float maxDistance, out int candidates)
-        {
-            output.Clear();
-            candidates = 0;
-            if (!Ensure()) return;
-            object? mgr = Manager();
-            if (mgr == null) return;
+	private object? _attrMaxHp;
 
-            EntityId me = _s.CombatSnapshot.LocalEntityId;
-            if (me.IsNone) return;
-            // 내 위치를 두 가지 방식으로 따로 구해 두고, 몬스터도 "같은 방식"으로 읽은 값끼리만 거리를 잰다.
-            // (Stellar 좌표와 게임 모델 좌표를 섞어 비교하면 거리가 엉뚱하게 나올 수 있다)
-            var my = new MyPos();
-            my.HasT = _s.EntityTransforms.TryGetTransform(me, out my.T, out _);
-            object? myEnt = Entity(mgr, me.Value);
-            if (myEnt != null && TryReflectPos(myEnt, out var rx, out var ry, out var rz))
-            {
-                my.R = new Position3D(rx, ry, rz);
-                my.HasR = true;
-            }
+	private PropertyInfo? _isBoss;
 
-            _seen.Clear();
-            candidates += Walk(mgr, _bossDict, me.Value, my, onlyEliteBoss, maxDistance, output);
-            candidates += Walk(mgr, _monsterDict, me.Value, my, onlyEliteBoss, maxDistance, output);
-        }
+	private PropertyInfo? _isElite;
 
-        private sealed class MyPos
-        {
-            public bool HasT, HasR;
-            public Position3D T, R;
-        }
+	private PropertyInfo? _baseId;
 
-        private static float Dist(Position3D a, float x, float y, float z)
-        {
-            float dx = x - a.X, dy = y - a.Y, dz = z - a.Z;
-            return (float)Math.Sqrt(dx * dx + dy * dy + dz * dz);
-        }
+	private PropertyInfo? _model;
 
-        private int Walk(object mgr, Func<object, object?>? reader, long myUuid, MyPos my,
-                         bool onlyEliteBoss, float maxDistance, List<Mob> output)
-        {
-            if (reader == null) return 0;
-            object? dict;
-            try { dict = reader(mgr); } catch { return 0; }
-            if (dict == null) return 0;
-            object? keys;
-            try { keys = dict.GetType().GetProperty("Keys", BindingFlags.Instance | BindingFlags.Public)?.GetValue(dict); } catch { return 0; }
-            if (keys == null) return 0;
+	private PropertyInfo? _goComp;
 
-            int n = 0;
-            foreach (object? k in Enumerate(keys))
-            {
-                n++;
-                long uuid;
-                try { uuid = Convert.ToInt64(k); } catch { continue; }
-                if (uuid == 0 || uuid == myUuid || ((uuid >> 6) & 0x1F) != 1 || !_seen.Add(uuid)) continue;
-                object? ent = Entity(mgr, uuid);
-                if (ent == null) continue;
+	private PropertyInfo? _goPos;
 
-                string rank = Bool(ent, _isBoss) ? "보스" : Bool(ent, _isElite) ? "엘리트" : "일반";
-                if (onlyEliteBoss && rank == "일반") continue;
-                if (!Hostile(ent)) continue;
+	private bool _goPosResolved;
 
-                // 위치/거리 먼저 (범위 밖이면 HP·이름 읽기 생략). 거리를 확실히 못 재면 범위 검사에서 탈락.
-                float x = 0, y = 0, z = 0, dist = -1;
-                bool done = false;
-                if (my.HasT)
-                {
-                    try
-                    {
-                        if (_s.EntityTransforms.TryGetTransform(new EntityId(uuid), out var p, out _))
-                        {
-                            x = p.X; y = p.Y; z = p.Z; dist = Dist(my.T, x, y, z); done = true;
-                        }
-                    }
-                    catch { }
-                }
-                if (!done && my.HasR && TryReflectPos(ent, out x, out y, out z))
-                {
-                    dist = Dist(my.R, x, y, z); done = true;
-                }
-                if (maxDistance > 0 && (dist < 0 || dist > maxDistance)) continue;
+	private FieldInfo? _entRow;
 
-                long hp = Attr(ent, _attrHp), maxHp = Attr(ent, _attrMaxHp);
-                if (hp <= 0 || maxHp <= 0) continue;
-                int cfg = ConfigId(ent);
-                output.Add(new Mob(uuid, cfg, Name(ent, cfg), rank, hp, maxHp, dist, x, y, z));
-            }
-            return n;
-        }
+	private Type? _entRowType;
 
-        private bool Hostile(object ent)
-        {
-            if (_camp == null) return true;   // 판정 함수를 못 찾으면 거르지 않는다
-            try
-            {
-                object? r = _camp.Invoke(null, new object[] { ent });
-                int c = r != null ? Convert.ToInt32(r) : 0;
-                return c == 0 || c == CampHostile || c == CampNeutral;
-            }
-            catch { return true; }
-        }
+	private PropertyInfo? _entRowId;
 
-        private int ConfigId(object ent)
-        {
-            try
-            {
-                object? row = _entRow?.GetValue(ent);
-                if (row != null)
-                {
-                    EnsureRow(row.GetType());
-                    if (_entRowId?.GetValue(row) is int id && id > 0) return id;
-                }
-            }
-            catch { }
-            try { if (_baseId?.GetValue(ent) is int b && b > 0) return b; } catch { }
-            return (int)Attr(ent, _attrId);
-        }
+	private FieldInfo? _entRowBase;
 
-        private void EnsureRow(Type t)
-        {
-            if (t == _entRowType) return;
-            _entRowType = t;
-            _entRowId = t.GetProperty("Id", BindingFlags.Instance | BindingFlags.Public);
-            _entRowBase = t.GetField("_base", BindingFlags.Instance | BindingFlags.NonPublic);
-        }
+	private MethodInfo? _monGetTable;
 
-        private string Name(object ent, int cfg)
-        {
-            if (cfg > 0 && _nameCache.TryGetValue(cfg, out var cached)) return cached;
-            string name = "";
-            try
-            {
-                object? row = _entRow?.GetValue(ent);
-                if (row != null)
-                {
-                    EnsureRow(row.GetType());
-                    object? b = _entRowBase?.GetValue(row);
-                    if (b != null && _monName?.GetValue(b) is string s) name = s;
-                }
-            }
-            catch { }
-            if (string.IsNullOrEmpty(name) && cfg > 0) name = TableName(cfg);
-            if (string.IsNullOrEmpty(name)) name = cfg > 0 ? $"#{cfg}" : "(이름 없음)";
-            if (cfg > 0) _nameCache[cfg] = name;
-            return name;
-        }
+	private MethodInfo? _monTryGet;
 
-        private string TableName(int cfg)
-        {
-            if (_monGetTable == null || _monName == null) return "";
-            try
-            {
-                _monTable ??= _monGetTable.Invoke(null, new object[] { false });
-                if (_monTable == null) return "";
-                if (_monTryGet == null)
-                    foreach (var m in _monTable.GetType().GetMethods(BindingFlags.Instance | BindingFlags.Public))
-                        if (m.Name == "TryGetValue" && m.GetParameters().Length == 3) { _monTryGet = m; break; }
-                if (_monTryGet == null) return "";
-                var args = new object?[] { cfg, null, false };
-                if (_monTryGet.Invoke(_monTable, args) is bool ok && ok && args[1] != null && _monName.GetValue(args[1]) is string s) return s;
-            }
-            catch { }
-            return "";
-        }
+	private PropertyInfo? _monName;
 
-        /// <summary>UnityEngine.Vector3 를 참조하지 않고 x/y/z 필드를 리플렉션으로 읽는다.</summary>
-        private bool TryReflectPos(object ent, out float x, out float y, out float z)
-        {
-            x = y = z = 0;
-            if (_model == null || _goComp == null) return false;
-            try
-            {
-                object? m = _model.GetValue(ent);
-                object? go = m == null ? null : _goComp.GetValue(m);
-                if (go == null) return false;
-                if (!_goPosResolved) { _goPos = go.GetType().GetProperty("Position", BindingFlags.Instance | BindingFlags.Public); _goPosResolved = true; }
-                object? v = _goPos?.GetValue(go);
-                if (v == null) return false;
-                Type vt = v.GetType();
-                x = Convert.ToSingle(vt.GetField("x")?.GetValue(v) ?? 0f);
-                y = Convert.ToSingle(vt.GetField("y")?.GetValue(v) ?? 0f);
-                z = Convert.ToSingle(vt.GetField("z")?.GetValue(v) ?? 0f);
-                return true;
-            }
-            catch { return false; }
-        }
+	private object? _monTable;
 
-        private static IEnumerable<object?> Enumerate(object collection)
-        {
-            object? e; MethodInfo? next; PropertyInfo? cur;
-            try
-            {
-                e = collection.GetType().GetMethod("GetEnumerator", BindingFlags.Instance | BindingFlags.Public)?.Invoke(collection, null);
-                if (e == null) yield break;
-                next = e.GetType().GetMethod("MoveNext", BindingFlags.Instance | BindingFlags.Public);
-                cur = e.GetType().GetProperty("Current", BindingFlags.Instance | BindingFlags.Public);
-            }
-            catch { yield break; }
-            if (next == null || cur == null) yield break;
-            while (true)
-            {
-                object? v;
-                try
-                {
-                    if (!(next.Invoke(e, null) is bool more && more)) break;
-                    v = cur.GetValue(e);
-                }
-                catch { break; }
-                yield return v;
-            }
-        }
+	private MethodInfo? _camp;
 
-        // ------------------------------------------------------------------
-        // 타겟
-        // ------------------------------------------------------------------
-        /// <summary>현재 고정(락온)된 대상 uuid. 없으면 0.</summary>
-        public long LockedUuid()
-        {
-            try
-            {
-                object? w = _zworldInstance?.GetValue(null) ?? StellarInterop.GetSingleton(_zworld);
-                if (w == null || _lockUuid == null) return 0;
-                return Convert.ToInt64(_lockUuid.GetValue(w) ?? 0L);
-            }
-            catch { return 0; }
-        }
+	private Type? _zworld;
 
-        /// <summary>uuid 를 타겟으로 잡고 고정한다. 이미 그 대상이 고정돼 있으면 아무것도 안 한다.</summary>
-        public void CancelLock()
-        {
-            if (!Ensure() || !CanTarget) return;
-            try
-            {
-                object? mgr = Manager();
-                EntityId me = _s.CombatSnapshot.LocalEntityId;
-                if (mgr == null || me.IsNone) return;
-                object? myEnt = Entity(mgr, me.Value);
-                object? comp = myEnt == null ? null : _getTargetComp!.Invoke(myEnt, null);
-                if (comp != null) _cancelLock!.Invoke(comp, null);
-            }
-            catch { }
-        }
+	private PropertyInfo? _zworldInstance;
 
-        public bool LockOn(long uuid)
-        {
-            if (uuid == 0 || !Ensure() || !CanTarget) return false;
-            try
-            {
-                long cur = LockedUuid();
-                if (cur == uuid) return true;
-                object? mgr = Manager();
-                EntityId me = _s.CombatSnapshot.LocalEntityId;
-                if (mgr == null || me.IsNone) return false;
-                object? myEnt = Entity(mgr, me.Value);
-                object? comp = myEnt == null ? null : _getTargetComp!.Invoke(myEnt, null);
-                if (comp == null) return false;
-                if (cur != 0) _cancelLock!.Invoke(comp, null);
-                _forceSetTarget!.Invoke(comp, new object[] { uuid });
-                _lockOrCancel!.Invoke(comp, null);
-                return true;
-            }
-            catch (Exception ex)
-            {
-                _s.Log.Warning("[EliteTarget] lock failed: " + (ex.InnerException?.Message ?? ex.Message));
-                return false;
-            }
-        }
-    }
+	private PropertyInfo? _lockUuid;
+
+	private Type? _targetCompType;
+
+	private MethodInfo? _getComponentGeneric;
+
+	private MethodInfo? _getTargetComp;
+
+	private MethodInfo? _forceSetTarget;
+
+	private MethodInfo? _lockOrCancel;
+
+	private MethodInfo? _cancelLock;
+
+	private readonly Dictionary<int, string> _nameCache = new Dictionary<int, string>();
+
+	private readonly HashSet<long> _seen = new HashSet<long>();
+
+	public bool Ok { get; private set; }
+
+	public bool CanTarget { get; private set; }
+
+	public string Problem { get; private set; } = "";
+
+	public GameApi(IPluginServices services)
+	{
+		_s = services;
+	}
+
+	public bool Ensure()
+	{
+		if (_resolved)
+		{
+			return Ok;
+		}
+		_resolved = true;
+		try
+		{
+			Type type = StellarInterop.FindType("Panda.ZGame.ZEntityMgr");
+			Type type2 = StellarInterop.FindType("Panda.ZGame.ZEntity");
+			Type type3 = StellarInterop.FindType("Zproto.EAttrType");
+			if (type == null || type2 == null || type3 == null)
+			{
+				Problem = "게임 타입을 찾지 못함";
+				return false;
+			}
+			_mgrInstance = type.GetProperty("Instance", BindingFlags.Static | BindingFlags.Public | BindingFlags.FlattenHierarchy);
+			MethodInfo[] methods = type.GetMethods(BindingFlags.Instance | BindingFlags.Public);
+			foreach (MethodInfo methodInfo in methods)
+			{
+				ParameterInfo[] parameters = methodInfo.GetParameters();
+				if (methodInfo.Name == "GetEntity" && parameters.Length == 1 && parameters[0].ParameterType == typeof(long))
+				{
+					_getEntity = methodInfo;
+					break;
+				}
+			}
+			_monsterDict = Member(type, "MonsterDict", "monsterDict_");
+			_bossDict = Member(type, "BossDict", "bossDict_");
+			methods = type2.GetMethods(BindingFlags.Instance | BindingFlags.Public);
+			foreach (MethodInfo methodInfo2 in methods)
+			{
+				if (!(methodInfo2.Name != "GetAttr") && methodInfo2.IsGenericMethodDefinition)
+				{
+					ParameterInfo[] parameters2 = methodInfo2.GetParameters();
+					if (parameters2.Length == 2 && parameters2[0].ParameterType == type3 && parameters2[1].ParameterType == typeof(bool))
+					{
+						_getAttrLong = methodInfo2.MakeGenericMethod(typeof(long));
+						break;
+					}
+				}
+			}
+			_attrId = Enum.ToObject(type3, 10);
+			_attrHp = Enum.ToObject(type3, 11310);
+			_attrMaxHp = Enum.ToObject(type3, 11320);
+			_isBoss = type2.GetProperty("IsBoss", BindingFlags.Instance | BindingFlags.Public);
+			_isElite = type2.GetProperty("IsElite", BindingFlags.Instance | BindingFlags.Public);
+			_baseId = type2.GetProperty("BaseId", BindingFlags.Instance | BindingFlags.Public);
+			_entRow = type2.GetField("entRow_", BindingFlags.Instance | BindingFlags.NonPublic);
+			_model = type2.GetProperty("Model", BindingFlags.Instance | BindingFlags.Public);
+			Type type4 = StellarInterop.FindType("Panda.ZGame.ZModel");
+			if (type4 != null)
+			{
+				_goComp = type4.GetProperty("ModelGoComp", BindingFlags.Instance | BindingFlags.Public);
+			}
+			Type type5 = StellarInterop.FindType("Bokura.MonsterTableBase");
+			if (type5 != null)
+			{
+				methods = type5.GetMethods(BindingFlags.Static | BindingFlags.Public);
+				foreach (MethodInfo methodInfo3 in methods)
+				{
+					ParameterInfo[] parameters3 = methodInfo3.GetParameters();
+					if (methodInfo3.Name == "GetTable" && parameters3.Length == 1 && parameters3[0].ParameterType == typeof(bool))
+					{
+						_monGetTable = methodInfo3;
+						break;
+					}
+				}
+				_monName = type5.GetProperty("Name", BindingFlags.Instance | BindingFlags.Public);
+			}
+			Type type6 = StellarInterop.FindType("Panda.ZGame.EntityAttrExtensions");
+			if (type6 != null)
+			{
+				methods = type6.GetMethods(BindingFlags.Static | BindingFlags.Public);
+				foreach (MethodInfo methodInfo4 in methods)
+				{
+					if (methodInfo4.Name == "GetCampWithPlayer" && methodInfo4.GetParameters().Length == 1)
+					{
+						_camp = methodInfo4;
+						break;
+					}
+				}
+			}
+			_zworld = StellarInterop.FindType("Panda.ZGame.ZWorld");
+			if (_zworld != null)
+			{
+				_zworldInstance = _zworld.GetProperty("Instance", BindingFlags.Static | BindingFlags.Public | BindingFlags.FlattenHierarchy);
+				_lockUuid = _zworld.GetProperty("LockTargetUuid", BindingFlags.Instance | BindingFlags.Public);
+			}
+			_targetCompType = StellarInterop.FindType("Panda.ZGame.TargetComp");
+			if (_targetCompType != null)
+			{
+				methods = _targetCompType.GetMethods(BindingFlags.Instance | BindingFlags.Public);
+				foreach (MethodInfo methodInfo5 in methods)
+				{
+					ParameterInfo[] parameters4 = methodInfo5.GetParameters();
+					if (methodInfo5.Name == "ForceSetTarget" && parameters4.Length == 1 && parameters4[0].ParameterType == typeof(long))
+					{
+						_forceSetTarget = methodInfo5;
+					}
+					else if (methodInfo5.Name == "LockTargetOrCancel" && parameters4.Length == 0)
+					{
+						_lockOrCancel = methodInfo5;
+					}
+					else if (methodInfo5.Name == "CancelLock" && parameters4.Length == 0)
+					{
+						_cancelLock = methodInfo5;
+					}
+				}
+			}
+			Type type7 = type2;
+			while (type7 != null && _getComponentGeneric == null)
+			{
+				methods = type7.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+				foreach (MethodInfo methodInfo6 in methods)
+				{
+					if (methodInfo6.Name == "GetComponent" && methodInfo6.IsGenericMethodDefinition && methodInfo6.GetParameters().Length == 0)
+					{
+						_getComponentGeneric = methodInfo6;
+						break;
+					}
+				}
+				type7 = type7.BaseType;
+			}
+			if (_getComponentGeneric != null && _targetCompType != null)
+			{
+				_getTargetComp = _getComponentGeneric.MakeGenericMethod(_targetCompType);
+			}
+			Ok = _mgrInstance != null && _getEntity != null && _getAttrLong != null && _monsterDict != null;
+			CanTarget = _getTargetComp != null && _forceSetTarget != null && _lockOrCancel != null && _cancelLock != null;
+			if (!Ok)
+			{
+				Problem = $"몬스터 목록 API 없음 (getEntity={_getEntity != null} getAttr={_getAttrLong != null} dict={_monsterDict != null})";
+			}
+			else if (!CanTarget)
+			{
+				Problem = "타겟 지정 API를 찾지 못함 (목록만 동작)";
+			}
+			_s.Log.Info($"[EliteTarget] api ok={Ok} target={CanTarget} camp={_camp != null} names={_monGetTable != null}");
+			return Ok;
+		}
+		catch (Exception ex)
+		{
+			Problem = "API 확인 중 오류: " + ex.Message;
+			_s.Log.Warning("[EliteTarget] " + Problem);
+			return false;
+		}
+	}
+
+	private static Func<object, object?>? Member(Type t, string prop, string field)
+	{
+		MethodInfo g = t.GetProperty(prop, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?.GetGetMethod(nonPublic: true) ?? t.GetMethod("get_" + prop, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+		if (g != null)
+		{
+			return (object o) => g.Invoke(o, null);
+		}
+		FieldInfo f = t.GetField(field, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+		if (f != null)
+		{
+			return (object o) => f.GetValue(o);
+		}
+		return null;
+	}
+
+	private object? Manager()
+	{
+		try
+		{
+			return _mgrInstance?.GetValue(null) ?? StellarInterop.GetSingleton(_mgrInstance?.DeclaringType);
+		}
+		catch
+		{
+			return null;
+		}
+	}
+
+	public bool TryMyModelPos(out float x, out float y, out float z)
+	{
+		x = (y = (z = 0f));
+		try
+		{
+			if (!Ensure())
+			{
+				return false;
+			}
+			object obj = Manager();
+			EntityId localEntityId = _s.CombatSnapshot.LocalEntityId;
+			if (obj == null || localEntityId.IsNone)
+			{
+				return false;
+			}
+			object obj2 = Entity(obj, localEntityId.Value);
+			return obj2 != null && TryReflectPos(obj2, out x, out y, out z);
+		}
+		catch
+		{
+			return false;
+		}
+	}
+
+	private MethodInfo? _getAuto;
+
+	private bool _autoLooked;
+
+	// 내 캐릭터 자동전투 상태: 1 켜짐, 0 꺼짐, -1 모름 (EntityAttrExtensions.GetIsAutoBattle)
+	public int AutoBattle()
+	{
+		try
+		{
+			if (!Ensure())
+			{
+				return -1;
+			}
+			if (!_autoLooked)
+			{
+				_autoLooked = true;
+				Type? t = StellarInterop.FindType("Panda.ZGame.EntityAttrExtensions");
+				if (t != null)
+				{
+					foreach (MethodInfo m in t.GetMethods(BindingFlags.Static | BindingFlags.Public))
+					{
+						if (m.Name == "GetIsAutoBattle" && m.GetParameters().Length == 1)
+						{
+							_getAuto = m;
+							break;
+						}
+					}
+				}
+			}
+			if (_getAuto == null)
+			{
+				return -1;
+			}
+			object? mgr = Manager();
+			EntityId me = _s.CombatSnapshot.LocalEntityId;
+			if (mgr == null || me.IsNone)
+			{
+				return -1;
+			}
+			object? ent = Entity(mgr, me.Value);
+			if (ent == null)
+			{
+				return -1;
+			}
+			return ((bool)_getAuto.Invoke(null, new object[1] { ent })!) ? 1 : 0;
+		}
+		catch
+		{
+			return -1;
+		}
+	}
+
+	// Same as pressing H (verified 12-03 on the official client via MemProbe):
+	// PlayerInputController.Instance.processAutoBattlePress(new InputActionEventArgs(71, null, ButtonJustPressed)).
+	// It toggles, so call it only when AutoBattle() says off.
+	public string PressAutoBattle()
+	{
+		try
+		{
+			Type? pic = StellarInterop.FindType("Panda.ZInput.PlayerInputController");
+			if (pic == null)
+			{
+				return "no PlayerInputController";
+			}
+			object? inst = pic.GetProperty("Instance", BindingFlags.Static | BindingFlags.Public | BindingFlags.FlattenHierarchy)?.GetValue(null) ?? StellarInterop.GetSingleton(pic);
+			if (inst == null)
+			{
+				return "no instance";
+			}
+			MethodInfo? m = null;
+			foreach (MethodInfo x in pic.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+			{
+				if (x.Name == "processAutoBattlePress")
+				{
+					m = x;
+					break;
+				}
+			}
+			if (m == null)
+			{
+				return "no processAutoBattlePress";
+			}
+			ConstructorInfo? ctor = null;
+			foreach (ConstructorInfo c in m.GetParameters()[0].ParameterType.GetConstructors())
+			{
+				if (c.GetParameters().Length == 3)
+				{
+					ctor = c;
+					break;
+				}
+			}
+			if (ctor == null)
+			{
+				return "no args ctor";
+			}
+			object ev = Enum.Parse(ctor.GetParameters()[2].ParameterType, "ButtonJustPressed");
+			object arg = ctor.Invoke(new object?[3] { 71, null, ev });
+			m.Invoke(inst, new object[1] { arg });
+			return "ok";
+		}
+		catch (Exception ex)
+		{
+			return "err " + (ex.InnerException?.Message ?? ex.Message);
+		}
+	}
+
+	// 아무 엔티티(상자 등) 위치
+	public bool TryEntityPos(long uuid, out float x, out float y, out float z)
+	{
+		x = (y = (z = 0f));
+		try
+		{
+			if (_s.EntityTransforms.TryGetTransform(new EntityId(uuid), out var p, out var _))
+			{
+				x = p.X;
+				y = p.Y;
+				z = p.Z;
+				return true;
+			}
+		}
+		catch
+		{
+		}
+		try
+		{
+			if (!Ensure())
+			{
+				return false;
+			}
+			object? mgr = Manager();
+			object? ent = (mgr == null) ? null : Entity(mgr, uuid);
+			return ent != null && TryReflectPos(ent, out x, out y, out z);
+		}
+		catch
+		{
+			return false;
+		}
+	}
+
+	private object? Entity(object mgr, long uuid)
+	{
+		try
+		{
+			return _getEntity.Invoke(mgr, new object[1] { uuid });
+		}
+		catch
+		{
+			return null;
+		}
+	}
+
+	private long Attr(object ent, object? box)
+	{
+		if (box == null || _getAttrLong == null)
+		{
+			return 0L;
+		}
+		try
+		{
+			return Convert.ToInt64(_getAttrLong.Invoke(ent, new object[2] { box, true }));
+		}
+		catch
+		{
+			return 0L;
+		}
+	}
+
+	private static bool Bool(object ent, PropertyInfo? p)
+	{
+		try
+		{
+			bool flag = default(bool);
+			int num;
+			if (p != null)
+			{
+				object value = p.GetValue(ent);
+				if (value is bool)
+				{
+					flag = (bool)value;
+					num = 1;
+				}
+				else
+				{
+					num = 0;
+				}
+			}
+			else
+			{
+				num = 0;
+			}
+			return (byte)((uint)num & (flag ? 1u : 0u)) != 0;
+		}
+		catch
+		{
+			return false;
+		}
+	}
+
+	public void Scan(List<Mob> output, bool onlyEliteBoss, float maxDistance, out int candidates)
+	{
+		output.Clear();
+		candidates = 0;
+		if (!Ensure())
+		{
+			return;
+		}
+		object obj = Manager();
+		if (obj == null)
+		{
+			return;
+		}
+		EntityId localEntityId = _s.CombatSnapshot.LocalEntityId;
+		if (!localEntityId.IsNone)
+		{
+			MyPos myPos = new MyPos();
+			myPos.HasT = _s.EntityTransforms.TryGetTransform(localEntityId, out myPos.T, out var _);
+			object obj2 = Entity(obj, localEntityId.Value);
+			if (obj2 != null && TryReflectPos(obj2, out var x, out var y, out var z))
+			{
+				myPos.R = new Position3D(x, y, z);
+				myPos.HasR = true;
+			}
+			_seen.Clear();
+			candidates += Walk(obj, _bossDict, localEntityId.Value, myPos, onlyEliteBoss, maxDistance, output);
+			candidates += Walk(obj, _monsterDict, localEntityId.Value, myPos, onlyEliteBoss, maxDistance, output);
+		}
+	}
+
+	private static float Dist(Position3D a, float x, float y, float z)
+	{
+		float num = x - a.X;
+		float num2 = y - a.Y;
+		float num3 = z - a.Z;
+		return (float)Math.Sqrt(num * num + num2 * num2 + num3 * num3);
+	}
+
+	private int Walk(object mgr, Func<object, object?>? reader, long myUuid, MyPos my, bool onlyEliteBoss, float maxDistance, List<Mob> output)
+	{
+		if (reader == null)
+		{
+			return 0;
+		}
+		object obj;
+		try
+		{
+			obj = reader(mgr);
+		}
+		catch
+		{
+			return 0;
+		}
+		if (obj == null)
+		{
+			return 0;
+		}
+		object obj3;
+		try
+		{
+			obj3 = obj.GetType().GetProperty("Keys", BindingFlags.Instance | BindingFlags.Public)?.GetValue(obj);
+		}
+		catch
+		{
+			return 0;
+		}
+		if (obj3 == null)
+		{
+			return 0;
+		}
+		int num = 0;
+		foreach (object item in Enumerate(obj3))
+		{
+			num++;
+			long num2;
+			try
+			{
+				num2 = Convert.ToInt64(item);
+			}
+			catch
+			{
+				continue;
+			}
+			if (num2 == 0L || num2 == myUuid || ((num2 >> 6) & 0x1F) != 1 || !_seen.Add(num2))
+			{
+				continue;
+			}
+			object obj6 = Entity(mgr, num2);
+			if (obj6 == null)
+			{
+				continue;
+			}
+			string text = (Bool(obj6, _isBoss) ? "보스" : (Bool(obj6, _isElite) ? "엘리트" : "일반"));
+			if ((onlyEliteBoss && text == "일반") || !Hostile(obj6))
+			{
+				continue;
+			}
+			float x = 0f;
+			float y = 0f;
+			float z = 0f;
+			float num3 = -1f;
+			bool flag = false;
+			if (my.HasT)
+			{
+				try
+				{
+					if (_s.EntityTransforms.TryGetTransform(new EntityId(num2), out var position, out var _))
+					{
+						x = position.X;
+						y = position.Y;
+						z = position.Z;
+						num3 = Dist(my.T, x, y, z);
+						flag = true;
+					}
+				}
+				catch
+				{
+				}
+			}
+			if (!flag && my.HasR && TryReflectPos(obj6, out x, out y, out z))
+			{
+				num3 = Dist(my.R, x, y, z);
+				flag = true;
+			}
+			if (!(maxDistance > 0f) || (!(num3 < 0f) && !(num3 > maxDistance)))
+			{
+				long num4 = Attr(obj6, _attrHp);
+				long num5 = Attr(obj6, _attrMaxHp);
+				if (num4 > 0 && num5 > 0)
+				{
+					int num6 = ConfigId(obj6);
+					output.Add(new Mob(num2, num6, Name(obj6, num6), text, num4, num5, num3, x, y, z));
+				}
+			}
+		}
+		return num;
+	}
+
+	private bool Hostile(object ent)
+	{
+		if (_camp == null)
+		{
+			return true;
+		}
+		try
+		{
+			object obj = _camp.Invoke(null, new object[1] { ent });
+			int num = ((obj != null) ? Convert.ToInt32(obj) : 0);
+			return num == 0 || num == 1 || num == 2;
+		}
+		catch
+		{
+			return true;
+		}
+	}
+
+	private int ConfigId(object ent)
+	{
+		try
+		{
+			object obj = _entRow?.GetValue(ent);
+			if (obj != null)
+			{
+				EnsureRow(obj.GetType());
+				if (_entRowId?.GetValue(obj) is int num && num > 0)
+				{
+					return num;
+				}
+			}
+		}
+		catch
+		{
+		}
+		try
+		{
+			if (_baseId?.GetValue(ent) is int num2 && num2 > 0)
+			{
+				return num2;
+			}
+		}
+		catch
+		{
+		}
+		return (int)Attr(ent, _attrId);
+	}
+
+	private void EnsureRow(Type t)
+	{
+		if (!(t == _entRowType))
+		{
+			_entRowType = t;
+			_entRowId = t.GetProperty("Id", BindingFlags.Instance | BindingFlags.Public);
+			_entRowBase = t.GetField("_base", BindingFlags.Instance | BindingFlags.NonPublic);
+		}
+	}
+
+	private string Name(object ent, int cfg)
+	{
+		if (cfg > 0 && _nameCache.TryGetValue(cfg, out string value))
+		{
+			return value;
+		}
+		string text = "";
+		try
+		{
+			object obj = _entRow?.GetValue(ent);
+			if (obj != null)
+			{
+				EnsureRow(obj.GetType());
+				object obj2 = _entRowBase?.GetValue(obj);
+				if (obj2 != null && _monName?.GetValue(obj2) is string text2)
+				{
+					text = text2;
+				}
+			}
+		}
+		catch
+		{
+		}
+		if (string.IsNullOrEmpty(text) && cfg > 0)
+		{
+			text = TableName(cfg);
+		}
+		if (string.IsNullOrEmpty(text))
+		{
+			text = ((cfg > 0) ? $"#{cfg}" : "(이름 없음)");
+		}
+		if (cfg > 0)
+		{
+			_nameCache[cfg] = text;
+		}
+		return text;
+	}
+
+	private string TableName(int cfg)
+	{
+		if (_monGetTable == null || _monName == null)
+		{
+			return "";
+		}
+		try
+		{
+			if (_monTable == null)
+			{
+				_monTable = _monGetTable.Invoke(null, new object[1] { false });
+			}
+			if (_monTable == null)
+			{
+				return "";
+			}
+			if (_monTryGet == null)
+			{
+				MethodInfo[] methods = _monTable.GetType().GetMethods(BindingFlags.Instance | BindingFlags.Public);
+				foreach (MethodInfo methodInfo in methods)
+				{
+					if (methodInfo.Name == "TryGetValue" && methodInfo.GetParameters().Length == 3)
+					{
+						_monTryGet = methodInfo;
+						break;
+					}
+				}
+			}
+			if (_monTryGet == null)
+			{
+				return "";
+			}
+			object[] array = new object[3] { cfg, null, false };
+			object obj = _monTryGet.Invoke(_monTable, array);
+			bool flag = default(bool);
+			int num;
+			if (obj is bool)
+			{
+				flag = (bool)obj;
+				num = 1;
+			}
+			else
+			{
+				num = 0;
+			}
+			if (((uint)num & (flag ? 1u : 0u)) != 0 && array[1] != null && _monName.GetValue(array[1]) is string result)
+			{
+				return result;
+			}
+		}
+		catch
+		{
+		}
+		return "";
+	}
+
+	private bool TryReflectPos(object ent, out float x, out float y, out float z)
+	{
+		x = (y = (z = 0f));
+		if (_model == null || _goComp == null)
+		{
+			return false;
+		}
+		try
+		{
+			object value = _model.GetValue(ent);
+			object obj = ((value == null) ? null : _goComp.GetValue(value));
+			if (obj == null)
+			{
+				return false;
+			}
+			if (!_goPosResolved)
+			{
+				_goPos = obj.GetType().GetProperty("Position", BindingFlags.Instance | BindingFlags.Public);
+				_goPosResolved = true;
+			}
+			object obj2 = _goPos?.GetValue(obj);
+			if (obj2 == null)
+			{
+				return false;
+			}
+			Type type = obj2.GetType();
+			x = Convert.ToSingle(type.GetField("x")?.GetValue(obj2) ?? ((object)0f));
+			y = Convert.ToSingle(type.GetField("y")?.GetValue(obj2) ?? ((object)0f));
+			z = Convert.ToSingle(type.GetField("z")?.GetValue(obj2) ?? ((object)0f));
+			return true;
+		}
+		catch
+		{
+			return false;
+		}
+	}
+
+	private static IEnumerable<object?> Enumerate(object collection)
+	{
+		object e;
+		MethodInfo next;
+		PropertyInfo cur;
+		try
+		{
+			e = collection.GetType().GetMethod("GetEnumerator", BindingFlags.Instance | BindingFlags.Public)?.Invoke(collection, null);
+			if (e == null)
+			{
+				yield break;
+			}
+			next = e.GetType().GetMethod("MoveNext", BindingFlags.Instance | BindingFlags.Public);
+			cur = e.GetType().GetProperty("Current", BindingFlags.Instance | BindingFlags.Public);
+		}
+		catch
+		{
+			yield break;
+		}
+		if (next == null || cur == null)
+		{
+			yield break;
+		}
+		bool flag = default(bool);
+		while (true)
+		{
+			object value;
+			try
+			{
+				object obj2 = next.Invoke(e, null);
+				int num;
+				if (obj2 is bool)
+				{
+					flag = (bool)obj2;
+					num = 1;
+				}
+				else
+				{
+					num = 0;
+				}
+				if (((uint)num & (flag ? 1u : 0u)) == 0)
+				{
+					break;
+				}
+				value = cur.GetValue(e);
+			}
+			catch
+			{
+				break;
+			}
+			yield return value;
+		}
+	}
+
+	public long LockedUuid()
+	{
+		try
+		{
+			object obj = _zworldInstance?.GetValue(null) ?? StellarInterop.GetSingleton(_zworld);
+			if (obj == null || _lockUuid == null)
+			{
+				return 0L;
+			}
+			return Convert.ToInt64(_lockUuid.GetValue(obj) ?? ((object)0L));
+		}
+		catch
+		{
+			return 0L;
+		}
+	}
+
+	public void CancelLock()
+	{
+		if (!Ensure() || !CanTarget)
+		{
+			return;
+		}
+		try
+		{
+			object obj = Manager();
+			EntityId localEntityId = _s.CombatSnapshot.LocalEntityId;
+			if (obj != null && !localEntityId.IsNone)
+			{
+				object obj2 = Entity(obj, localEntityId.Value);
+				object obj3 = ((obj2 == null) ? null : _getTargetComp.Invoke(obj2, null));
+				if (obj3 != null)
+				{
+					_cancelLock.Invoke(obj3, null);
+				}
+			}
+		}
+		catch
+		{
+		}
+	}
+
+	public bool LockOn(long uuid)
+	{
+		if (uuid == 0L || !Ensure() || !CanTarget)
+		{
+			return false;
+		}
+		try
+		{
+			long num = LockedUuid();
+			if (num == uuid)
+			{
+				return true;
+			}
+			object obj = Manager();
+			EntityId localEntityId = _s.CombatSnapshot.LocalEntityId;
+			if (obj == null || localEntityId.IsNone)
+			{
+				return false;
+			}
+			object obj2 = Entity(obj, localEntityId.Value);
+			object obj3 = ((obj2 == null) ? null : _getTargetComp.Invoke(obj2, null));
+			if (obj3 == null)
+			{
+				return false;
+			}
+			if (num != 0L)
+			{
+				_cancelLock.Invoke(obj3, null);
+			}
+			_forceSetTarget.Invoke(obj3, new object[1] { uuid });
+			_lockOrCancel.Invoke(obj3, null);
+			return true;
+		}
+		catch (Exception ex)
+		{
+			_s.Log.Warning("[EliteTarget] lock failed: " + (ex.InnerException?.Message ?? ex.Message));
+			return false;
+		}
+	}
 }
