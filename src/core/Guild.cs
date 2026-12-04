@@ -19,6 +19,9 @@ internal sealed class Guild : IDisposable
 
 		public int Price;
 
+		// Already in the bag: used first, so only the rest is bought
+		public int Have;
+
 		public double Value;
 
 		public string Name = "";
@@ -26,6 +29,19 @@ internal sealed class Guild : IDisposable
 
 	private sealed class Fish
 	{
+		// Selection box source (BoxCfg > 0): open Use boxes choosing BoxIdx, each gives Num items.
+		public int BoxCfg;
+
+		public string BoxUuid = "";
+
+		public int BoxIdx;
+
+		public int Num = 1;
+
+		public double Mult;
+
+		public string BoxName = "";
+
 		public int Rid;
 
 		public int ItemId;
@@ -49,7 +65,19 @@ internal sealed class Guild : IDisposable
 
 		public int Nb;
 
-		public long Cost => ((A != null) ? ((long)A.Price * (long)Na) : 0) + ((B != null) ? ((long)B.Price * (long)Nb) : 0);
+		public int UseA => (A != null) ? Math.Min(A.Have, Na) : 0;
+
+		public int UseB => (B != null) ? Math.Min(B.Have, Nb) : 0;
+
+		public long Cost => ((A != null) ? ((long)A.Price * (long)(Na - UseA)) : 0) + ((B != null) ? ((long)B.Price * (long)(Nb - UseB)) : 0);
+
+		public List<Fish> Free = new List<Fish>();
+
+		public bool WithBox => Free.Any((Fish f) => f.BoxCfg > 0);
+
+		public double FreeValue => Free.Sum((Fish f) => f.Value * (double)f.Use);
+
+		public long Saved => ((A != null) ? ((long)A.Price * (long)UseA) : 0) + ((B != null) ? ((long)B.Price * (long)UseB) : 0);
 
 		public double Total => ((A != null) ? (A.Value * (double)Na) : 0.0) + ((B != null) ? (B.Value * (double)Nb) : 0.0);
 	}
@@ -73,6 +101,63 @@ internal sealed class Guild : IDisposable
 	private const int ShowCombos = 8;
 
 	private List<Fish> _fish = new List<Fish>();
+
+	// Raw free sources from the last read (fish + every box option in today's lists), before blacklist/pick
+	private List<Fish> _fishAll = new List<Fish>();
+
+	private List<Fish> _boxOpts = new List<Fish>();
+
+	// This season (S4) cooking Lv.3 (yellow) + alchemy Lv.3 (candle/ointment); blacklisted ones are never chosen from boxes
+	private static readonly int[] BlackIds = new int[18] { 1012713, 1012723, 1012733, 1012743, 1012753, 1012763, 1012773, 1012783, 1015213, 1015233, 1015253, 1015273, 1015293, 1015313, 1015333, 1015353, 1015373, 1015383 };
+
+	private static readonly string BlackIdList = string.Join(",", BlackIds);
+
+	private readonly string[] _blackNames = new string[18] { "가짜 새우구이・Lv.3", "고사리 새우튀김・Lv.3", "팥 새우장・Lv.3", "새우완자 과일 꼬치・Lv.3", "고사리 냉채・Lv.3", "새콤달콤 고사리 냉채・Lv.3", "볼콩 퓌레와 과일잼 구운 빵・Lv.3", "폭포바위 차・Lv.3", "열화의 양초・Lv.3", "극한의 양초・Lv.3", "잎맥의 양초・Lv.3", "사암의 양초・Lv.3", "풍명의 양초・Lv.3", "전해의 양초・Lv.3", "광휘의 양초・Lv.3", "암담의 양초・Lv.3", "물리 공격 연고・Lv.3", "마법 공격 연고・Lv.3" };
+
+	private readonly HashSet<int> _black = new HashSet<int>();
+
+	// Blacklist is saved per character: guild_box_black_<charId>.txt (old shared file is the starting copy)
+	private const string BlackFileOld = "guild_box_black.txt";
+
+	private string _blackChar = "";
+
+	private string BlackFile => "guild_box_black_" + _blackChar + ".txt";
+
+	// Boxes whose options are Lv.3 (from the Item/Award tables); skipped entirely while _noLv3 is on
+	private static readonly int[] Lv3Boxes = new int[6] { 1040180, 1040181, 1040402, 1040538, 1040556, 1040557 };
+
+	private bool _noLv3 = true;
+
+	private string OptFile => "guild_box_opt_" + _blackChar + ".txt";
+
+	private void SaveOpt()
+	{
+		try
+		{
+			_s.Data.Write(OptFile, System.Text.Encoding.UTF8.GetBytes(_noLv3 ? "nolv3=1" : "nolv3=0"));
+		}
+		catch
+		{
+		}
+	}
+
+	private void ToggleNoLv3()
+	{
+		if (!EnsureBlackChar())
+		{
+			return;
+		}
+		_noLv3 = !_noLv3;
+		SaveOpt();
+		if (_phase == "")
+		{
+			Recalc();
+		}
+	}
+
+	private IWindowControl? _boxWin;
+
+	private static readonly ColorRgba Green = new ColorRgba(0.37f, 0.83f, 0.55f);
 
 	private int _rate;
 
@@ -102,9 +187,9 @@ internal sealed class Guild : IDisposable
 
 	private long _nextPoll;
 
-	private const string ReadLua = "\nrawset(_G, '__gd_phase', 'busy') rawset(_G, '__gd_out', '') rawset(_G, '__gd_log', '')\npcall(function()\n  local vm, td, tvm = Z.VMMgr.GetVM('union_task'), Z.DataMgr.Get('trade_data'), Z.VMMgr.GetVM('trade')\n  local cs = Z.CancelSource.Rent()\n  local lg = {}\n  Z.CoroUtil.create_coro_xpcall(function()\n    local ok, e = pcall(function()\n      local fd = vm.GetFreightData()\n      local now = Z.TimeTools.Now() / 1000\n      local has = false pcall(function() has = vm.GetHasFreightAward() end)\n      if has or (fd.setOff and (fd.refreshTime or 0) > 0 and now >= fd.refreshTime) then\n        local r = vm:AsyncGetFreightAward(cs:CreateToken())\n        lg[#lg+1] = 'reward ' .. tostring(r)\n      end\n      local r2 = vm:AsyncCheckFreightData(function() end, cs:CreateToken())\n      lg[#lg+1] = 'check ' .. tostring(r2)\n      if (td.ServerRate or 0) <= 0 and not rawget(_G, '__tk_rate') then\n        tvm:AsyncExchangeSellItem(cs:CreateToken()) lg[#lg+1] = 'rate req'\n        if (td.ServerRate or 0) <= 0 then\n          local REF = 1220411\n          local sd = Z.TableMgr.GetTable('StallDetailTableMgr').GetRow(REF, true)\n          local rec = sd and tonumber(tostring(sd.RecommendedPrice)) or 0\n          tvm:AsyncExchangeItem(REF, {}, false, cs:CreateToken())\n          local l = td.ExchangePriceItemList and td.ExchangePriceItemList[REF]\n          if rec > 0 and l and l[1] and (l[1].price or 0) > 0 then rawset(_G, '__tk_rate', tostring(math.floor(l[1].price * 500 / rec + 0.5))) lg[#lg+1] = 'rate prism' end\n        end\n      end\n      fd = vm.GetFreightData()\n      local UR, IT, SD = Z.TableMgr.GetTable('UnionResolveTableMgr'), Z.TableMgr.GetTable('ItemTableMgr'), Z.TableMgr.GetTable('StallDetailTableMgr')\n      local luno = 0 pcall(function() luno = Z.VMMgr.GetVM('items').GetItemTotalCount(10002) end)\n      local rate = (td.ServerRate or 0) > 0 and td.ServerRate or (tonumber(rawget(_G, '__tk_rate') or 0) or 0)\n      local o = { table.concat({ 'S', tostring(rate), tostring(luno), tostring(fd.goodsValue or 0), tostring(fd.setOff and 1 or 0), tostring(fd.refreshTime or 0) }, '\\t') }\n      for _, rid in ipairs(fd.upGoodsList or {}) do\n        local r = UR.GetRow(rid, true)\n        if r then\n          local it = IT.GetRow(r.ItemID, true)\n          local sd = SD.GetRow(r.ItemID, true)\n          o[#o+1] = table.concat({ 'U', tostring(rid), tostring(r.ItemID), tostring(r.SingleValue or 0), tostring(sd and sd.RecommendedPrice or 0),\n            ((it and tostring(it.Name) or ('#' .. tostring(r.ItemID))):gsub('[\\t\\n]', ' ')) }, '\\t')\n        end\n      end\n      local ivm = Z.VMMgr.GetVM('items')\n      for _, pair in ipairs({ { fd.upGoodsList, 1.5 }, { fd.keepGoodsList, 1.0 }, { fd.downGoodsList, 0.8 } }) do\n        for _, rid in ipairs(pair[1] or {}) do\n          local r = UR.GetRow(rid, true)\n          if r and math.floor((tonumber(tostring(r.ItemID)) or 0) / 1000) == 1094 then\n            local have = 0 pcall(function() have = ivm.GetItemTotalCount(r.ItemID) or 0 end)\n            if have > 0 then\n              local it = IT.GetRow(r.ItemID, true)\n              o[#o+1] = table.concat({ 'F', tostring(rid), tostring(r.ItemID), tostring(r.SingleValue or 0), tostring(pair[2]), tostring(have),\n                ((it and tostring(it.Name) or ('#' .. tostring(r.ItemID))):gsub('[\\t\\n]', ' ')) }, '\\t')\n            end\n          end\n        end\n      end\n      rawset(_G, '__gd_out', table.concat(o, '\\n'))\n    end)\n    rawset(_G, '__gd_log', table.concat(lg, ' / '))\n    rawset(_G, '__gd_phase', ok and 'done' or ('err ' .. tostring(e)))\n  end)()\nend)";
+	private const string ReadLua = "\nrawset(_G, '__gd_phase', 'busy') rawset(_G, '__gd_out', '') rawset(_G, '__gd_log', '')\npcall(function()\n  local vm, td, tvm = Z.VMMgr.GetVM('union_task'), Z.DataMgr.Get('trade_data'), Z.VMMgr.GetVM('trade')\n  local cs = Z.CancelSource.Rent()\n  local lg = {}\n  Z.CoroUtil.create_coro_xpcall(function()\n    local ok, e = pcall(function()\n      local fd = vm.GetFreightData()\n      local now = Z.TimeTools.Now() / 1000\n      local has = false pcall(function() has = vm.GetHasFreightAward() end)\n      if has or (fd.setOff and (fd.refreshTime or 0) > 0 and now >= fd.refreshTime) then\n        local r = vm:AsyncGetFreightAward(cs:CreateToken())\n        lg[#lg+1] = 'reward ' .. tostring(r)\n      end\n      local r2 = vm:AsyncCheckFreightData(function() end, cs:CreateToken())\n      lg[#lg+1] = 'check ' .. tostring(r2)\n      if (td.ServerRate or 0) <= 0 and not rawget(_G, '__tk_rate') then\n        tvm:AsyncExchangeSellItem(cs:CreateToken()) lg[#lg+1] = 'rate req'\n        if (td.ServerRate or 0) <= 0 then\n          local REF = 1220411\n          local sd = Z.TableMgr.GetTable('StallDetailTableMgr').GetRow(REF, true)\n          local rec = sd and tonumber(tostring(sd.RecommendedPrice)) or 0\n          tvm:AsyncExchangeItem(REF, {}, false, cs:CreateToken())\n          local l = td.ExchangePriceItemList and td.ExchangePriceItemList[REF]\n          if rec > 0 and l and l[1] and (l[1].price or 0) > 0 then rawset(_G, '__tk_rate', tostring(math.floor(l[1].price * 500 / rec + 0.5))) lg[#lg+1] = 'rate prism' end\n        end\n      end\n      fd = vm.GetFreightData()\n      local UR, IT, SD = Z.TableMgr.GetTable('UnionResolveTableMgr'), Z.TableMgr.GetTable('ItemTableMgr'), Z.TableMgr.GetTable('StallDetailTableMgr')\n      local luno = 0 pcall(function() luno = Z.VMMgr.GetVM('items').GetItemTotalCount(10002) end)\n      local rate = (td.ServerRate or 0) > 0 and td.ServerRate or (tonumber(rawget(_G, '__tk_rate') or 0) or 0)\n      local o = { table.concat({ 'S', tostring(rate), tostring(luno), tostring(fd.goodsValue or 0), tostring(fd.setOff and 1 or 0), tostring(fd.refreshTime or 0) }, '\\t') }\n      for _, rid in ipairs(fd.upGoodsList or {}) do\n        local r = UR.GetRow(rid, true)\n        if r then\n          local it = IT.GetRow(r.ItemID, true)\n          local sd = SD.GetRow(r.ItemID, true)\n          o[#o+1] = table.concat({ 'U', tostring(rid), tostring(r.ItemID), tostring(r.SingleValue or 0), tostring(sd and sd.RecommendedPrice or 0),\n            ((it and tostring(it.Name) or ('#' .. tostring(r.ItemID))):gsub('[\\t\\n]', ' ')), tostring(Z.VMMgr.GetVM('items').GetItemTotalCount(r.ItemID) or 0) }, '\\t')\n        end\n      end\n      local ivm = Z.VMMgr.GetVM('items')\n      for _, pair in ipairs({ { fd.upGoodsList, 1.5 }, { fd.keepGoodsList, 1.0 }, { fd.downGoodsList, 0.8 } }) do\n        for _, rid in ipairs(pair[1] or {}) do\n          local r = UR.GetRow(rid, true)\n          if r and math.floor((tonumber(tostring(r.ItemID)) or 0) / 1000) == 1094 then\n            local have = 0 pcall(function() have = ivm.GetItemTotalCount(r.ItemID) or 0 end)\n            if have > 0 then\n              local it = IT.GetRow(r.ItemID, true)\n              o[#o+1] = table.concat({ 'F', tostring(rid), tostring(r.ItemID), tostring(r.SingleValue or 0), tostring(pair[2]), tostring(have),\n                ((it and tostring(it.Name) or ('#' .. tostring(r.ItemID))):gsub('[\\t\\n]', ' ')) }, '\\t')\n            end\n          end\n        end\n      end\n      rawset(_G, '__gd_out', table.concat(o, '\\n'))\n    end)\n    rawset(_G, '__gd_log', table.concat(lg, ' / '))\n    rawset(_G, '__gd_phase', ok and 'done' or ('err ' .. tostring(e)))\n  end)()\nend)";
 
-	private const string RunLua = "\nrawset(_G, '__gd_phase', 'busy') rawset(_G, '__gd_log', '')\npcall(function()\n  local PLAN = __PLAN__\n  local vm, td, tvm, ivm = Z.VMMgr.GetVM('union_task'), Z.DataMgr.Get('trade_data'), Z.VMMgr.GetVM('trade'), Z.VMMgr.GetVM('items')\n  local IT = Z.TableMgr.GetTable('ItemTableMgr')\n  local cs = Z.CancelSource.Rent()\n  local lg = {}\n  local function log(s) lg[#lg+1] = s rawset(_G, '__gd_log', table.concat(lg, '\\n')) end\n  Z.CoroUtil.create_coro_xpcall(function()\n    local ok, e = pcall(function()\n      for part in string.gmatch(PLAN, '[^;]+') do\n        local rid, iid, cnt, price = part:match('(%d+),(%d+),(%d+),(%d+)')\n        rid, iid, cnt, price = tonumber(rid), tonumber(iid), tonumber(cnt), tonumber(price)\n        local it = IT.GetRow(iid, true)\n        local nm = it and tostring(it.Name) or tostring(iid)\n        local have = ivm.GetItemTotalCount(iid) or 0\n        local need = cnt - have\n        if need > 0 then\n          tvm:AsyncExchangeItem(iid, {}, false, cs:CreateToken())\n          local lst = td.ExchangePriceItemList and td.ExchangePriceItemList[iid]\n          local first = lst and lst[1]\n          if not first then error(nm .. ': 거래소 매물 없음') end\n          local stock = 0 for _, x in ipairs(lst) do if x.price == first.price then stock = stock + (x.num or 0) end end\n          if first.price > price then error(nm .. ': 거래소 가격 ' .. tostring(first.price) .. ' > 계산 ' .. price .. ' → 중단') end\n          if stock < need then error(nm .. ': 매물 부족 ' .. stock .. ' / ' .. need) end\n          tvm:AsyncExchangeBuyItem(first.guid or '', iid, need, first.price, cs:CreateToken())\n          have = ivm.GetItemTotalCount(iid) or 0\n          log(nm .. ' 구매 ' .. need .. '개 × ' .. first.price .. ' → 가방 ' .. have)\n          if have < cnt then error(nm .. ': 구매 후 가방 ' .. have .. ' < ' .. cnt) end\n        else\n          log(nm .. ' 가방에 ' .. have .. '개 있음 → 구매 생략')\n        end\n        local r = vm:AsyncSubmitItem(rid, cnt, cs:CreateToken())\n        log(nm .. ' 넣기 ' .. cnt .. '개 → ' .. tostring(r))\n        if r ~= 0 then error(nm .. ': 넣기 실패 (' .. tostring(r) .. ')') end\n      end\n      local fd = vm.GetFreightData()\n      log('채운 납품가 ' .. tostring(fd.goodsValue))\n      if (fd.goodsValue or 0) < 20000 then error('2만 미만이라 출발 안 함') end\n      local r = vm:AsyncSendGo(cs:CreateToken())\n      log('출발 → ' .. tostring(r))\n      if r ~= 0 then error('출발 실패 (' .. tostring(r) .. ')') end\n    end)\n    if not ok then log('중단: ' .. tostring(e)) end\n    rawset(_G, '__gd_phase', ok and 'done' or 'err')\n  end)()\nend)";
+	private const string RunLua = "\nrawset(_G, '__gd_phase', 'busy') rawset(_G, '__gd_log', '')\npcall(function()\n  local PLAN = __PLAN__\n  local vm, td, tvm, ivm = Z.VMMgr.GetVM('union_task'), Z.DataMgr.Get('trade_data'), Z.VMMgr.GetVM('trade'), Z.VMMgr.GetVM('items')\n  local IT = Z.TableMgr.GetTable('ItemTableMgr')\n  local cs = Z.CancelSource.Rent()\n  local lg = {}\n  local function log(s) lg[#lg+1] = s rawset(_G, '__gd_log', table.concat(lg, '\\n')) end\n  Z.CoroUtil.create_coro_xpcall(function()\n    local ok, e = pcall(function()\n      for part in string.gmatch(PLAN, '[^;]+') do\n        local rid, iid, cnt, price, bcfg, buuid, bidx, bn = part:match('(%d+),(%d+),(%d+),(%d+),?(%d*),?(%d*),?(%d*),?(%d*)')\n        rid, iid, cnt, price = tonumber(rid), tonumber(iid), tonumber(cnt), tonumber(price)\n        local it = IT.GetRow(iid, true)\n        local nm = it and tostring(it.Name) or tostring(iid)\n        local have = ivm.GetItemTotalCount(iid) or 0\n        if bcfg ~= '' then\n          bcfg, buuid, bidx, bn = tonumber(bcfg), tonumber(buuid), tonumber(bidx), tonumber(bn)\n          local before = have\n          local p = ivm.AssembleUseItemParam(bcfg, buuid, bn)\n          p.select = { [bidx - 1] = bn }\n          local r = ivm.AsyncUseItemByUuid(p, cs:CreateToken())\n          for _ = 1, 15 do have = ivm.GetItemTotalCount(iid) or 0 if have >= cnt then break end Z.Delay(0.2, cs:CreateToken()) end\n          log(nm .. ' 선택 상자 ' .. bn .. '개 열기 → ' .. tostring(r) .. ' · 가방 ' .. before .. ' → ' .. have)\n          if have < cnt then error(nm .. ': 상자 연 뒤 가방 ' .. have .. ' < ' .. cnt) end\n        end\n        local need = cnt - have\n        if need > 0 then\n          tvm:AsyncExchangeItem(iid, {}, false, cs:CreateToken())\n          local lst = td.ExchangePriceItemList and td.ExchangePriceItemList[iid]\n          local first = lst and lst[1]\n          if not first then error(nm .. ': 거래소 매물 없음') end\n          local stock = 0 for _, x in ipairs(lst) do if x.price == first.price then stock = stock + (x.num or 0) end end\n          if first.price > price then error(nm .. ': 거래소 가격 ' .. tostring(first.price) .. ' > 계산 ' .. price .. ' → 중단') end\n          if stock < need then error(nm .. ': 매물 부족 ' .. stock .. ' / ' .. need) end\n          tvm:AsyncExchangeBuyItem(first.guid or '', iid, need, first.price, cs:CreateToken())\n          have = ivm.GetItemTotalCount(iid) or 0\n          log(nm .. ' 구매 ' .. need .. '개 × ' .. first.price .. ' → 가방 ' .. have)\n          if have < cnt then error(nm .. ': 구매 후 가방 ' .. have .. ' < ' .. cnt) end\n        else\n          log(nm .. ' 가방에 ' .. have .. '개 있음 → 구매 생략')\n        end\n        local r = vm:AsyncSubmitItem(rid, cnt, cs:CreateToken())\n        log(nm .. ' 넣기 ' .. cnt .. '개 → ' .. tostring(r))\n        if r ~= 0 then error(nm .. ': 넣기 실패 (' .. tostring(r) .. ')') end\n      end\n      local fd = vm.GetFreightData()\n      log('채운 납품가 ' .. tostring(fd.goodsValue))\n      if (fd.goodsValue or 0) < 20000 then error('2만 미만이라 출발 안 함') end\n      local r = vm:AsyncSendGo(cs:CreateToken())\n      log('출발 → ' .. tostring(r))\n      if r ~= 0 then error('출발 실패 (' .. tostring(r) .. ')') end\n    end)\n    if not ok then log('중단: ' .. tostring(e)) end\n    rawset(_G, '__gd_phase', ok and 'done' or 'err')\n  end)()\nend)";
 
 	// 길드 상점 NPC 킨(1200004)의 기능 버튼 — 던전허브와 같은 방법: NPC 표의 상호작용(ActionStage 4 / 21+건물5)·NpcFunctionID에서 기능 번호를 모아 GoToFunc
 	private const string KienListLua = "\nrawset(_G, '__gd_kien', '')\npcall(function()\n  local TM = Z.TableMgr\n  local FT, NPT, IT = TM.GetTable('FunctionTableMgr'), TM.GetTable('NpcTableMgr'), TM.GetTable('InteractiveTableMgr')\n  local n = NPT.GetRow(1200004, true)\n  if not n then return end\n  local gv = Z.VMMgr.GetVM('gotofunc')\n  local function flat(c)\n    local out = {}\n    for _, v in ipairs(c or {}) do\n      local k = type(v[1])\n      if k ~= 'number' and k ~= 'string' then for _, w in ipairs(v) do out[#out + 1] = w end else out[#out + 1] = v end\n    end\n    return out\n  end\n  local o, seen = {}, {}\n  local function add(fid)\n    fid = tonumber(fid)\n    if not fid or fid <= 0 or seen[fid] then return end\n    seen[fid] = true\n    local fr = FT.GetRow(fid, true)\n    local on = false pcall(function() on = gv.FuncIsOn(fid, true) and true or false end)\n    o[#o + 1] = tostring(fid) .. '\\t' .. ((fr and tostring(fr.Name) or ('#' .. fid)):gsub('[\\t\\n]', ' ')) .. '\\t' .. (on and '0' or '1')\n  end\n  for _, t in ipairs(n.InteractionTemplate or {}) do\n    local ir = IT.GetRow(tonumber(t[#t]) or 0, true)\n    local fid\n    if ir then for _, stage in ipairs(ir.ActionStage or {}) do\n      for _, s in ipairs(stage) do\n        local ty = tostring(s[1])\n        if ty == '4' then fid = tonumber(s[2]) break end\n        if ty == '21' and tonumber(s[2]) == 5 then fid = tonumber(s[3]) break end\n      end\n      if fid then break end\n    end end\n    if fid then add(fid) end\n  end\n  for _, p in ipairs(flat(n.NpcFunctionID)) do add(p[2]) end\n  rawset(_G, '__gd_kien', table.concat(o, '\\n'))\nend)";
@@ -454,6 +539,175 @@ internal sealed class Guild : IDisposable
 
 	private double FishValue => _fish.Sum((Fish f) => f.Value * (double)f.Use);
 
+	private List<Fish> BoxUsed => _fish.Where((Fish f) => f.BoxCfg > 0).ToList();
+
+	private List<Fish> FishOnly => _fish.Where((Fish f) => f.BoxCfg == 0).ToList();
+
+	private string CurCharId()
+	{
+		try
+		{
+			if (!_s.Lua.Ready)
+			{
+				return "";
+			}
+			_s.Lua.DoString("rawset(_G, '__tk_gd_cid', '') pcall(function() rawset(_G, '__tk_gd_cid', tostring(Z.ContainerMgr.CharSerialize.charId)) end)");
+			string c = (_s.Lua.ReadGlobalString("__tk_gd_cid") ?? "").Trim();
+			return (c == "" || c == "0" || c == "nil") ? "" : c;
+		}
+		catch
+		{
+			return "";
+		}
+	}
+
+	// Load the blacklist of the current character when it changed (returns false if the character is unknown)
+	private bool EnsureBlackChar()
+	{
+		string c = CurCharId();
+		if (c == "")
+		{
+			return _blackChar != "";
+		}
+		if (c != _blackChar)
+		{
+			_blackChar = c;
+			LoadBlack();
+		}
+		return true;
+	}
+
+	private void LoadBlack()
+	{
+		_black.Clear();
+		_noLv3 = true;
+		if (_blackChar == "")
+		{
+			return;
+		}
+		try
+		{
+			byte[] o = _s.Data.Read(OptFile);
+			if (o != null)
+			{
+				_noLv3 = !System.Text.Encoding.UTF8.GetString(o).Contains("nolv3=0");
+			}
+		}
+		catch
+		{
+		}
+		try
+		{
+			byte[] b = _s.Data.Read(BlackFile) ?? _s.Data.Read(BlackFileOld);
+			if (b == null)
+			{
+				return;
+			}
+			foreach (string t in System.Text.Encoding.UTF8.GetString(b).Split(',', StringSplitOptions.RemoveEmptyEntries))
+			{
+				if (int.TryParse(t.Trim(), out var v))
+				{
+					_black.Add(v);
+				}
+			}
+		}
+		catch
+		{
+		}
+	}
+
+	private void ToggleBlack(int id)
+	{
+		if (!EnsureBlackChar())
+		{
+			return;
+		}
+		if (!_black.Remove(id))
+		{
+			_black.Add(id);
+		}
+		try
+		{
+			_s.Data.Write(BlackFile, System.Text.Encoding.UTF8.GetBytes(string.Join(",", _black)));
+		}
+		catch
+		{
+		}
+		if (_phase == "")
+		{
+			Recalc();
+		}
+	}
+
+	// Free sources = fish + for each box stack its best non-blacklisted option; then pick and rebuild combos
+	private void Recalc()
+	{
+		List<Fish> list = _fishAll.Select((Fish f) => new Fish { Rid = f.Rid, ItemId = f.ItemId, Have = f.Have, Value = f.Value, Name = f.Name }).ToList();
+		foreach (IGrouping<string, Fish> g in _boxOpts.Where((Fish b) => !_noLv3 || Array.IndexOf(Lv3Boxes, b.BoxCfg) < 0).GroupBy((Fish b) => b.BoxCfg + "|" + b.BoxUuid))
+		{
+			Fish? best = g.Where((Fish b) => !_black.Contains(b.ItemId)).OrderByDescending((Fish b) => b.Value).FirstOrDefault();
+			if (best != null)
+			{
+				list.Add(new Fish { BoxCfg = best.BoxCfg, BoxUuid = best.BoxUuid, BoxIdx = best.BoxIdx, Num = best.Num, Mult = best.Mult, BoxName = best.BoxName, Rid = best.Rid, ItemId = best.ItemId, Have = best.Have, Value = best.Value, Name = best.Name });
+			}
+		}
+		_fish = Pick(list);
+		List<Fish> noBox = Pick(list.Where((Fish f) => f.BoxCfg == 0).ToList());
+		_combos = new List<Combo>();
+		if (_rate <= 0 || 20000.0 - _filled <= 0.0)
+		{
+			return;
+		}
+		if (_fish.Any((Fish f) => f.BoxCfg > 0))
+		{
+			// box version + the usual version (fish + main/sub) side by side, cheapest first
+			_combos.AddRange(BuildCombos(_fish).Take(4));
+			_combos.AddRange(BuildCombos(noBox).Take(4));
+			_combos = _combos.OrderBy((Combo c) => c.Cost).ThenBy((Combo c) => c.WithBox ? 0 : 1).ToList();
+		}
+		else
+		{
+			_combos.AddRange(BuildCombos(_fish).Take(8));
+		}
+	}
+
+	private static string GradeText(double m)
+	{
+		if (!(m > 1.2))
+		{
+			if (!(m < 0.9))
+			{
+				return "일반";
+			}
+			return "-20%";
+		}
+		return "+50%";
+	}
+
+	private string BoxLine(int i)
+	{
+		List<Fish> u = BoxUsed;
+		if (i >= u.Count)
+		{
+			return "";
+		}
+		Fish f = u[i];
+		return Fmt("{0} {1}개 → {2} ×{3} ({4} · 납품가 {5})", f.BoxName, f.Use, f.Name, f.Use * f.Num, L(GradeText(f.Mult)), N0(f.Value * (double)f.Use));
+	}
+
+	private void OpenBoxWin()
+	{
+		EnsureBlackChar();
+		try
+		{
+			_boxWin?.SetVisible(visible: true);
+			_boxWin?.BringToFront();
+		}
+		catch
+		{
+		}
+	}
+
 	private Combo? Sel
 	{
 		get
@@ -496,6 +750,7 @@ internal sealed class Guild : IDisposable
 		try
 		{
 			_win?.Remove();
+			_boxWin?.Remove();
 		}
 		catch
 		{
@@ -563,7 +818,7 @@ internal sealed class Guild : IDisposable
 			_sel = -1;
 			_log = "";
 			_status = L("오늘 정보 받는 중…");
-			_s.Lua.DoString("\nrawset(_G, '__gd_phase', 'busy') rawset(_G, '__gd_out', '') rawset(_G, '__gd_log', '')\npcall(function()\n  local vm, td, tvm = Z.VMMgr.GetVM('union_task'), Z.DataMgr.Get('trade_data'), Z.VMMgr.GetVM('trade')\n  local cs = Z.CancelSource.Rent()\n  local lg = {}\n  Z.CoroUtil.create_coro_xpcall(function()\n    local ok, e = pcall(function()\n      local fd = vm.GetFreightData()\n      local now = Z.TimeTools.Now() / 1000\n      local has = false pcall(function() has = vm.GetHasFreightAward() end)\n      if has or (fd.setOff and (fd.refreshTime or 0) > 0 and now >= fd.refreshTime) then\n        local r = vm:AsyncGetFreightAward(cs:CreateToken())\n        lg[#lg+1] = 'reward ' .. tostring(r)\n      end\n      local r2 = vm:AsyncCheckFreightData(function() end, cs:CreateToken())\n      lg[#lg+1] = 'check ' .. tostring(r2)\n      if (td.ServerRate or 0) <= 0 and not rawget(_G, '__tk_rate') then\n        tvm:AsyncExchangeSellItem(cs:CreateToken()) lg[#lg+1] = 'rate req'\n        if (td.ServerRate or 0) <= 0 then\n          local REF = 1220411\n          local sd = Z.TableMgr.GetTable('StallDetailTableMgr').GetRow(REF, true)\n          local rec = sd and tonumber(tostring(sd.RecommendedPrice)) or 0\n          tvm:AsyncExchangeItem(REF, {}, false, cs:CreateToken())\n          local l = td.ExchangePriceItemList and td.ExchangePriceItemList[REF]\n          if rec > 0 and l and l[1] and (l[1].price or 0) > 0 then rawset(_G, '__tk_rate', tostring(math.floor(l[1].price * 500 / rec + 0.5))) lg[#lg+1] = 'rate prism' end\n        end\n      end\n      fd = vm.GetFreightData()\n      local UR, IT, SD = Z.TableMgr.GetTable('UnionResolveTableMgr'), Z.TableMgr.GetTable('ItemTableMgr'), Z.TableMgr.GetTable('StallDetailTableMgr')\n      local luno = 0 pcall(function() luno = Z.VMMgr.GetVM('items').GetItemTotalCount(10002) end)\n      local rate = (td.ServerRate or 0) > 0 and td.ServerRate or (tonumber(rawget(_G, '__tk_rate') or 0) or 0)\n      local o = { table.concat({ 'S', tostring(rate), tostring(luno), tostring(fd.goodsValue or 0), tostring(fd.setOff and 1 or 0), tostring(fd.refreshTime or 0) }, '\\t') }\n      for _, rid in ipairs(fd.upGoodsList or {}) do\n        local r = UR.GetRow(rid, true)\n        if r then\n          local it = IT.GetRow(r.ItemID, true)\n          local sd = SD.GetRow(r.ItemID, true)\n          o[#o+1] = table.concat({ 'U', tostring(rid), tostring(r.ItemID), tostring(r.SingleValue or 0), tostring(sd and sd.RecommendedPrice or 0),\n            ((it and tostring(it.Name) or ('#' .. tostring(r.ItemID))):gsub('[\\t\\n]', ' ')) }, '\\t')\n        end\n      end\n      local ivm = Z.VMMgr.GetVM('items')\n      for _, pair in ipairs({ { fd.upGoodsList, 1.5 }, { fd.keepGoodsList, 1.0 }, { fd.downGoodsList, 0.8 } }) do\n        for _, rid in ipairs(pair[1] or {}) do\n          local r = UR.GetRow(rid, true)\n          if r and math.floor((tonumber(tostring(r.ItemID)) or 0) / 1000) == 1094 then\n            local have = 0 pcall(function() have = ivm.GetItemTotalCount(r.ItemID) or 0 end)\n            if have > 0 then\n              local it = IT.GetRow(r.ItemID, true)\n              o[#o+1] = table.concat({ 'F', tostring(rid), tostring(r.ItemID), tostring(r.SingleValue or 0), tostring(pair[2]), tostring(have),\n                ((it and tostring(it.Name) or ('#' .. tostring(r.ItemID))):gsub('[\\t\\n]', ' ')) }, '\\t')\n            end\n          end\n        end\n      end\n      rawset(_G, '__gd_out', table.concat(o, '\\n'))\n    end)\n    rawset(_G, '__gd_log', table.concat(lg, ' / '))\n    rawset(_G, '__gd_phase', ok and 'done' or ('err ' .. tostring(e)))\n  end)()\nend)");
+			_s.Lua.DoString("\nrawset(_G, '__gd_phase', 'busy') rawset(_G, '__gd_out', '') rawset(_G, '__gd_log', '')\npcall(function()\n  local vm, td, tvm = Z.VMMgr.GetVM('union_task'), Z.DataMgr.Get('trade_data'), Z.VMMgr.GetVM('trade')\n  local cs = Z.CancelSource.Rent()\n  local lg = {}\n  Z.CoroUtil.create_coro_xpcall(function()\n    local ok, e = pcall(function()\n      local fd = vm.GetFreightData()\n      local now = Z.TimeTools.Now() / 1000\n      local has = false pcall(function() has = vm.GetHasFreightAward() end)\n      if has or (fd.setOff and (fd.refreshTime or 0) > 0 and now >= fd.refreshTime) then\n        local r = vm:AsyncGetFreightAward(cs:CreateToken())\n        lg[#lg+1] = 'reward ' .. tostring(r)\n      end\n      local r2 = vm:AsyncCheckFreightData(function() end, cs:CreateToken())\n      lg[#lg+1] = 'check ' .. tostring(r2)\n      if (td.ServerRate or 0) <= 0 and not rawget(_G, '__tk_rate') then\n        tvm:AsyncExchangeSellItem(cs:CreateToken()) lg[#lg+1] = 'rate req'\n        if (td.ServerRate or 0) <= 0 then\n          local REF = 1220411\n          local sd = Z.TableMgr.GetTable('StallDetailTableMgr').GetRow(REF, true)\n          local rec = sd and tonumber(tostring(sd.RecommendedPrice)) or 0\n          tvm:AsyncExchangeItem(REF, {}, false, cs:CreateToken())\n          local l = td.ExchangePriceItemList and td.ExchangePriceItemList[REF]\n          if rec > 0 and l and l[1] and (l[1].price or 0) > 0 then rawset(_G, '__tk_rate', tostring(math.floor(l[1].price * 500 / rec + 0.5))) lg[#lg+1] = 'rate prism' end\n        end\n      end\n      fd = vm.GetFreightData()\n      local UR, IT, SD = Z.TableMgr.GetTable('UnionResolveTableMgr'), Z.TableMgr.GetTable('ItemTableMgr'), Z.TableMgr.GetTable('StallDetailTableMgr')\n      local luno = 0 pcall(function() luno = Z.VMMgr.GetVM('items').GetItemTotalCount(10002) end)\n      local rate = (td.ServerRate or 0) > 0 and td.ServerRate or (tonumber(rawget(_G, '__tk_rate') or 0) or 0)\n      local o = { table.concat({ 'S', tostring(rate), tostring(luno), tostring(fd.goodsValue or 0), tostring(fd.setOff and 1 or 0), tostring(fd.refreshTime or 0) }, '\\t') }\n      for _, rid in ipairs(fd.upGoodsList or {}) do\n        local r = UR.GetRow(rid, true)\n        if r then\n          local it = IT.GetRow(r.ItemID, true)\n          local sd = SD.GetRow(r.ItemID, true)\n          o[#o+1] = table.concat({ 'U', tostring(rid), tostring(r.ItemID), tostring(r.SingleValue or 0), tostring(sd and sd.RecommendedPrice or 0),\n            ((it and tostring(it.Name) or ('#' .. tostring(r.ItemID))):gsub('[\\t\\n]', ' ')), tostring(Z.VMMgr.GetVM('items').GetItemTotalCount(r.ItemID) or 0) }, '\\t')\n        end\n      end\n      local ivm = Z.VMMgr.GetVM('items')\n      for _, pair in ipairs({ { fd.upGoodsList, 1.5 }, { fd.keepGoodsList, 1.0 }, { fd.downGoodsList, 0.8 } }) do\n        for _, rid in ipairs(pair[1] or {}) do\n          local r = UR.GetRow(rid, true)\n          if r and math.floor((tonumber(tostring(r.ItemID)) or 0) / 1000) == 1094 then\n            local have = 0 pcall(function() have = ivm.GetItemTotalCount(r.ItemID) or 0 end)\n            if have > 0 then\n              local it = IT.GetRow(r.ItemID, true)\n              o[#o+1] = table.concat({ 'F', tostring(rid), tostring(r.ItemID), tostring(r.SingleValue or 0), tostring(pair[2]), tostring(have),\n                ((it and tostring(it.Name) or ('#' .. tostring(r.ItemID))):gsub('[\\t\\n]', ' ')) }, '\\t')\n            end\n          end\n        end\n      end\n      local BOX = { 1040141, 1040160, 1040163, 1040164, 1040180, 1040181, 1040400, 1040401, 1040402, 1040462, 1040463, 1040538, 1040539, 1040554, 1040555, 1040556, 1040557 }\n      local grade = {}\n      for _, pair in ipairs({ { fd.upGoodsList, 1.5 }, { fd.keepGoodsList, 1.0 }, { fd.downGoodsList, 0.8 } }) do\n        for _, rid in ipairs(pair[1] or {}) do\n          local r = UR.GetRow(rid, true)\n          if r then grade[tonumber(tostring(r.ItemID))] = { rid, r.SingleValue or 0, pair[2] } end\n        end\n      end\n      pcall(function()\n        local isbox = {} for _, b in ipairs(BOX) do isbox[b] = true end\n        local IF, apv = Z.TableMgr.GetTable('ItemFunctionTableMgr'), Z.VMMgr.GetVM('awardpreview')\n        for _, pk in pairs(Z.ContainerMgr.CharSerialize.itemPackage.packages) do\n          for uuid, it in pairs(pk.items) do\n            local cfg = it.configId\n            if isbox[cfg] and (it.count or 0) > 0 then\n              local fr = IF.GetRow(cfg, true)\n              local aid = fr and fr.Parameter and fr.Parameter[1]\n              local bn = IT.GetRow(cfg, true)\n              local opts = aid and apv.GetAllAwardPreListByIds({ aid }) or {}\n              for _, e in ipairs(opts) do\n                local g = grade[tonumber(tostring(e.awardId))]\n                if g and e.Index then\n                  local itr = IT.GetRow(e.awardId, true)\n                  o[#o+1] = table.concat({ 'X', tostring(cfg), tostring(uuid), tostring(it.count), tostring(e.Index), tostring(g[1]), tostring(e.awardId),\n                    tostring(g[2]), tostring(g[3]), tostring(e.awardNum or 1),\n                    ((itr and tostring(itr.Name) or tostring(e.awardId)):gsub('%c', ' ')), ((bn and tostring(bn.Name) or tostring(cfg)):gsub('%c', ' ')) }, '\\t')\n                end\n              end\n            end\n          end\n        end\n      end)\n      for _, k in ipairs({ " + BlackIdList + " }) do\n        local itr = IT.GetRow(k, true)\n        if itr then o[#o+1] = 'K\\t' .. k .. '\\t' .. (tostring(itr.Name):gsub('%c', ' ')) end\n      end\n      rawset(_G, '__gd_out', table.concat(o, '\\n'))\n    end)\n    rawset(_G, '__gd_log', table.concat(lg, ' / '))\n    rawset(_G, '__gd_phase', ok and 'done' or ('err ' .. tostring(e)))\n  end)()\nend)");
 			_waitUntil = Environment.TickCount64 + 10000;
 		}
 	}
@@ -573,6 +828,7 @@ internal sealed class Guild : IDisposable
 		string? obj = _s.Lua.ReadGlobalString("__gd_out") ?? "";
 		_up = new List<Item>();
 		List<Fish> list = new List<Fish>();
+		List<Fish> box = new List<Fish>();
 		int result = 0;
 		string[] array = obj.Split('\n', StringSplitOptions.RemoveEmptyEntries);
 		for (int i = 0; i < array.Length; i++)
@@ -592,8 +848,14 @@ internal sealed class Guild : IDisposable
 				int.TryParse(array2[2], out var result3);
 				double.TryParse(array2[3], NumberStyles.Float, CultureInfo.InvariantCulture, out var result4);
 				double.TryParse(array2[4], NumberStyles.Float, CultureInfo.InvariantCulture, out var result5);
+				int uhave = 0;
+				if (array2.Length >= 7)
+				{
+					int.TryParse(array2[6], out uhave);
+				}
 				_up.Add(new Item
 				{
+					Have = uhave,
 					Rid = result2,
 					ItemId = result3,
 					Value = result4 * 1.5,
@@ -620,9 +882,48 @@ internal sealed class Guild : IDisposable
 					});
 				}
 			}
+			else if (array2[0] == "X" && array2.Length >= 12)
+			{
+				int.TryParse(array2[1], out var bcfg);
+				int.TryParse(array2[3], out var bhave);
+				int.TryParse(array2[4], out var bidx);
+				int.TryParse(array2[5], out var brid);
+				int.TryParse(array2[6], out var bitem);
+				double.TryParse(array2[7], NumberStyles.Float, CultureInfo.InvariantCulture, out var bsv);
+				double.TryParse(array2[8], NumberStyles.Float, CultureInfo.InvariantCulture, out var bmul);
+				int.TryParse(array2[9], out var bnum);
+				if (bnum <= 0)
+				{
+					bnum = 1;
+				}
+				box.Add(new Fish
+				{
+					BoxCfg = bcfg,
+					BoxUuid = array2[2],
+					BoxIdx = bidx,
+					Num = bnum,
+					Mult = bmul,
+					BoxName = array2[11],
+					Rid = brid,
+					ItemId = bitem,
+					Have = bhave,
+					Value = bsv * bmul * (double)bnum,
+					Name = array2[10]
+				});
+			}
+			else if (array2[0] == "K" && array2.Length >= 3 && int.TryParse(array2[1], out var kid))
+			{
+				int k = Array.IndexOf(BlackIds, kid);
+				if (k >= 0 && array2[2].Length > 0)
+				{
+					_blackNames[k] = array2[2];
+				}
+			}
 		}
 		_rate = ((result > 0) ? result : _lifeRate());
-		PickFish(list);
+		_fishAll = list;
+		_boxOpts = box;
+		EnsureBlackChar();
 		if (_rate > 0)
 		{
 			foreach (Item item in _up)
@@ -630,7 +931,7 @@ internal sealed class Guild : IDisposable
 				item.Price = (int)Math.Floor((double)item.Price * (double)_rate / 500.0 + 0.5);
 			}
 		}
-		BuildCombos();
+		Recalc();
 		if (_up.Count == 0)
 		{
 			_status = L("오늘 고가 품목을 못 읽었어요. 납품 상인을 한 번 열고 다시 눌러 주세요");
@@ -661,48 +962,48 @@ internal sealed class Guild : IDisposable
 		}
 	}
 
-	private void PickFish(List<Fish> fish)
+	private List<Fish> Pick(List<Fish> fish)
 	{
+		List<Fish> used = new List<Fish>();
 		double num = Math.Max(0.0, 20000.0 - _filled);
-		foreach (Fish item in from x in fish
+		foreach (Fish x in from x in fish
 			where x.Value > 0.0
 			orderby x.Value descending
 			select x)
 		{
 			if (num <= 0.0)
 			{
-				item.Use = 0;
-				continue;
+				break;
 			}
-			item.Use = Math.Min(item.Have, (int)Math.Ceiling(num / item.Value));
-			num -= (double)item.Use * item.Value;
+			int use = Math.Min(x.Have, (int)Math.Ceiling(num / x.Value));
+			if (use > 0)
+			{
+				used.Add(new Fish { BoxCfg = x.BoxCfg, BoxUuid = x.BoxUuid, BoxIdx = x.BoxIdx, Num = x.Num, Mult = x.Mult, BoxName = x.BoxName, Rid = x.Rid, ItemId = x.ItemId, Have = x.Have, Value = x.Value, Name = x.Name, Use = use });
+				num -= (double)use * x.Value;
+			}
 		}
-		_fish = fish.Where((Fish x) => x.Use > 0).ToList();
+		return used;
 	}
 
 	private string FishText()
 	{
-		return string.Join(", ", _fish.Select((Fish f) => f.Name + " ×" + f.Use));
+		return string.Join(", ", FishOnly.Select((Fish f) => f.Name + " ×" + f.Use));
 	}
 
-	private void BuildCombos()
+	private List<Combo> BuildCombos(List<Fish> free)
 	{
-		_combos = new List<Combo>();
-		if (_rate <= 0)
-		{
-			return;
-		}
-		double num = Math.Max(0.0, 20000.0 - _filled - FishValue);
-		if (20000.0 - _filled <= 0.0)
-		{
-			return;
-		}
+		double num = Math.Max(0.0, 20000.0 - _filled - free.Sum((Fish f) => f.Value * (double)f.Use));
 		if (num <= 0.0)
 		{
-			_combos.Add(new Combo());
-			return;
+			return new List<Combo>
+			{
+				new Combo
+				{
+					Free = free
+				}
+			};
 		}
-		List<Item> list = _up.Where((Item i) => i.Price > 0 && i.Value > 0.0).ToList();
+		List<Item> list = _up.Where((Item i) => i.Price > 0 && i.Value > 0.0 && !_black.Contains(i.ItemId)).ToList();
 		Dictionary<string, Combo> best = new Dictionary<string, Combo>();
 		foreach (Item item in list)
 		{
@@ -736,10 +1037,15 @@ internal sealed class Guild : IDisposable
 			}
 		}
 		Dictionary<int, long> singles = best.Where<KeyValuePair<string, Combo>>((KeyValuePair<string, Combo> kv) => kv.Value.B == null).ToDictionary((KeyValuePair<string, Combo> kv) => kv.Value.A.Rid, (KeyValuePair<string, Combo> kv) => kv.Value.Cost);
-		_combos = (from c in best.Values
+		List<Combo> result = (from c in best.Values
 			where c.B == null || c.Cost < Math.Min(singles.GetValueOrDefault(c.A.Rid, long.MaxValue), singles.GetValueOrDefault(c.B.Rid, long.MaxValue))
 			orderby c.Cost, c.Total
 			select c).Take(8).ToList();
+		foreach (Combo c in result)
+		{
+			c.Free = free;
+		}
+		return result;
 		void Put(string key2, Combo c)
 		{
 			if (!best.TryGetValue(key2, out Combo value) || c.Cost < value.Cost)
@@ -752,17 +1058,23 @@ internal sealed class Guild : IDisposable
 	private string ComboText(Combo c)
 	{
 		List<string> list = new List<string>();
-		if (_fish.Count > 0)
+		int nb = c.Free.Where((Fish f) => f.BoxCfg > 0).Sum((Fish f) => f.Use);
+		int nf = c.Free.Where((Fish f) => f.BoxCfg == 0).Sum((Fish f) => f.Use);
+		if (nb > 0)
 		{
-			list.Add(L("물고기") + " " + _fish.Sum((Fish f) => f.Use));
+			list.Add(L("상자") + " " + nb);
+		}
+		if (nf > 0)
+		{
+			list.Add(L("물고기") + " " + nf);
 		}
 		if (c.A != null)
 		{
-			list.Add(c.A.Name + " ×" + c.Na);
+			list.Add(c.A.Name + " ×" + c.Na + ((c.UseA > 0) ? Fmt(" (가방 {0})", c.UseA) : ""));
 		}
 		if (c.B != null)
 		{
-			list.Add(c.B.Name + " ×" + c.Nb);
+			list.Add(c.B.Name + " ×" + c.Nb + ((c.UseB > 0) ? Fmt(" (가방 {0})", c.UseB) : ""));
 		}
 		if (list.Count != 0)
 		{
@@ -817,9 +1129,9 @@ internal sealed class Guild : IDisposable
 		_armed = false;
 		Combo sel = Sel;
 		List<string> list = new List<string>();
-		foreach (Fish item in _fish)
+		foreach (Fish item in sel.Free)
 		{
-			list.Add($"{item.Rid},{item.ItemId},{item.Use},0");
+			list.Add((item.BoxCfg > 0) ? $"{item.Rid},{item.ItemId},{item.Use * item.Num},0,{item.BoxCfg},{item.BoxUuid},{item.BoxIdx},{item.Use}" : $"{item.Rid},{item.ItemId},{item.Use},0");
 		}
 		if (sel.A != null)
 		{
@@ -832,7 +1144,7 @@ internal sealed class Guild : IDisposable
 		_phase = "run";
 		_log = "";
 		_status = L("구매·납품 진행 중…");
-		_s.Lua.DoString("\nrawset(_G, '__gd_phase', 'busy') rawset(_G, '__gd_log', '')\npcall(function()\n  local PLAN = __PLAN__\n  local vm, td, tvm, ivm = Z.VMMgr.GetVM('union_task'), Z.DataMgr.Get('trade_data'), Z.VMMgr.GetVM('trade'), Z.VMMgr.GetVM('items')\n  local IT = Z.TableMgr.GetTable('ItemTableMgr')\n  local cs = Z.CancelSource.Rent()\n  local lg = {}\n  local function log(s) lg[#lg+1] = s rawset(_G, '__gd_log', table.concat(lg, '\\n')) end\n  Z.CoroUtil.create_coro_xpcall(function()\n    local ok, e = pcall(function()\n      for part in string.gmatch(PLAN, '[^;]+') do\n        local rid, iid, cnt, price = part:match('(%d+),(%d+),(%d+),(%d+)')\n        rid, iid, cnt, price = tonumber(rid), tonumber(iid), tonumber(cnt), tonumber(price)\n        local it = IT.GetRow(iid, true)\n        local nm = it and tostring(it.Name) or tostring(iid)\n        local have = ivm.GetItemTotalCount(iid) or 0\n        local need = cnt - have\n        if need > 0 then\n          tvm:AsyncExchangeItem(iid, {}, false, cs:CreateToken())\n          local lst = td.ExchangePriceItemList and td.ExchangePriceItemList[iid]\n          local first = lst and lst[1]\n          if not first then error(nm .. ': 거래소 매물 없음') end\n          local stock = 0 for _, x in ipairs(lst) do if x.price == first.price then stock = stock + (x.num or 0) end end\n          if first.price > price then error(nm .. ': 거래소 가격 ' .. tostring(first.price) .. ' > 계산 ' .. price .. ' → 중단') end\n          if stock < need then error(nm .. ': 매물 부족 ' .. stock .. ' / ' .. need) end\n          tvm:AsyncExchangeBuyItem(first.guid or '', iid, need, first.price, cs:CreateToken())\n          have = ivm.GetItemTotalCount(iid) or 0\n          log(nm .. ' 구매 ' .. need .. '개 × ' .. first.price .. ' → 가방 ' .. have)\n          if have < cnt then error(nm .. ': 구매 후 가방 ' .. have .. ' < ' .. cnt) end\n        else\n          log(nm .. ' 가방에 ' .. have .. '개 있음 → 구매 생략')\n        end\n        local r = vm:AsyncSubmitItem(rid, cnt, cs:CreateToken())\n        log(nm .. ' 넣기 ' .. cnt .. '개 → ' .. tostring(r))\n        if r ~= 0 then error(nm .. ': 넣기 실패 (' .. tostring(r) .. ')') end\n      end\n      local fd = vm.GetFreightData()\n      log('채운 납품가 ' .. tostring(fd.goodsValue))\n      if (fd.goodsValue or 0) < 20000 then error('2만 미만이라 출발 안 함') end\n      local r = vm:AsyncSendGo(cs:CreateToken())\n      log('출발 → ' .. tostring(r))\n      if r ~= 0 then error('출발 실패 (' .. tostring(r) .. ')') end\n    end)\n    if not ok then log('중단: ' .. tostring(e)) end\n    rawset(_G, '__gd_phase', ok and 'done' or 'err')\n  end)()\nend)".Replace("__PLAN__", Q(string.Join(";", list))));
+		_s.Lua.DoString("\nrawset(_G, '__gd_phase', 'busy') rawset(_G, '__gd_log', '')\npcall(function()\n  local PLAN = __PLAN__\n  local vm, td, tvm, ivm = Z.VMMgr.GetVM('union_task'), Z.DataMgr.Get('trade_data'), Z.VMMgr.GetVM('trade'), Z.VMMgr.GetVM('items')\n  local IT = Z.TableMgr.GetTable('ItemTableMgr')\n  local cs = Z.CancelSource.Rent()\n  local lg = {}\n  local function log(s) lg[#lg+1] = s rawset(_G, '__gd_log', table.concat(lg, '\\n')) end\n  Z.CoroUtil.create_coro_xpcall(function()\n    local ok, e = pcall(function()\n      for part in string.gmatch(PLAN, '[^;]+') do\n        local rid, iid, cnt, price, bcfg, buuid, bidx, bn = part:match('(%d+),(%d+),(%d+),(%d+),?(%d*),?(%d*),?(%d*),?(%d*)')\n        rid, iid, cnt, price = tonumber(rid), tonumber(iid), tonumber(cnt), tonumber(price)\n        local it = IT.GetRow(iid, true)\n        local nm = it and tostring(it.Name) or tostring(iid)\n        local have = ivm.GetItemTotalCount(iid) or 0\n        if bcfg ~= '' then\n          bcfg, buuid, bidx, bn = tonumber(bcfg), tonumber(buuid), tonumber(bidx), tonumber(bn)\n          local before = have\n          local p = ivm.AssembleUseItemParam(bcfg, buuid, bn)\n          p.select = { [bidx - 1] = bn }\n          local r = ivm.AsyncUseItemByUuid(p, cs:CreateToken())\n          for _ = 1, 15 do have = ivm.GetItemTotalCount(iid) or 0 if have >= cnt then break end Z.Delay(0.2, cs:CreateToken()) end\n          log(nm .. ' 선택 상자 ' .. bn .. '개 열기 → ' .. tostring(r) .. ' · 가방 ' .. before .. ' → ' .. have)\n          if have < cnt then error(nm .. ': 상자 연 뒤 가방 ' .. have .. ' < ' .. cnt) end\n        end\n        local need = cnt - have\n        if need > 0 then\n          tvm:AsyncExchangeItem(iid, {}, false, cs:CreateToken())\n          local lst = td.ExchangePriceItemList and td.ExchangePriceItemList[iid]\n          local first = lst and lst[1]\n          if not first then error(nm .. ': 거래소 매물 없음') end\n          local stock = 0 for _, x in ipairs(lst) do if x.price == first.price then stock = stock + (x.num or 0) end end\n          if first.price > price then error(nm .. ': 거래소 가격 ' .. tostring(first.price) .. ' > 계산 ' .. price .. ' → 중단') end\n          if stock < need then error(nm .. ': 매물 부족 ' .. stock .. ' / ' .. need) end\n          tvm:AsyncExchangeBuyItem(first.guid or '', iid, need, first.price, cs:CreateToken())\n          have = ivm.GetItemTotalCount(iid) or 0\n          log(nm .. ' 구매 ' .. need .. '개 × ' .. first.price .. ' → 가방 ' .. have)\n          if have < cnt then error(nm .. ': 구매 후 가방 ' .. have .. ' < ' .. cnt) end\n        else\n          log(nm .. ' 가방에 ' .. have .. '개 있음 → 구매 생략')\n        end\n        local r = vm:AsyncSubmitItem(rid, cnt, cs:CreateToken())\n        log(nm .. ' 넣기 ' .. cnt .. '개 → ' .. tostring(r))\n        if r ~= 0 then error(nm .. ': 넣기 실패 (' .. tostring(r) .. ')') end\n      end\n      local fd = vm.GetFreightData()\n      log('채운 납품가 ' .. tostring(fd.goodsValue))\n      if (fd.goodsValue or 0) < 20000 then error('2만 미만이라 출발 안 함') end\n      local r = vm:AsyncSendGo(cs:CreateToken())\n      log('출발 → ' .. tostring(r))\n      if r ~= 0 then error('출발 실패 (' .. tostring(r) .. ')') end\n    end)\n    if not ok then log('중단: ' .. tostring(e)) end\n    rawset(_G, '__gd_phase', ok and 'done' or 'err')\n  end)()\nend)".Replace("__PLAN__", Q(string.Join(";", list))));
 		_waitUntil = Environment.TickCount64 + 60000;
 	}
 
@@ -921,8 +1233,14 @@ internal sealed class Guild : IDisposable
 				new TextElement(() => (i >= _combos.Count) ? "" : Signed(18000 - _combos[i].Cost), color, Emphasis: false, 70f, TextAlign.Right, Shadow: false, 0, 1, NoWrap: true)
 			}, 6f, RowJustify.Left);
 		}
+		HudElement[] boxRows = new HudElement[6];
+		for (int num = 0; num < 6; num++)
+		{
+			int bi = num;
+			boxRows[num] = new TextElement(() => BoxLine(bi), null, emphasis: false, 560f, TextAlign.Left, shadow: false, 11);
+		}
 		string why;
-		HudElement root = new ColumnElement(new HudElement[13]
+		HudElement root = new ColumnElement(new HudElement[15]
 		{
 			new RowElement(new HudElement[2 + KienMax]
 			{
@@ -933,11 +1251,16 @@ internal sealed class Guild : IDisposable
 				KienBtn(2),
 				KienBtn(3)
 			}, 8f, RowJustify.Left),
+			new ConditionalElement(() => BoxUsed.Count > 0, new ColumnElement(new HudElement[2]
+			{
+				new TextElement(() => Fmt("선택 상자로 무료 납품 (납품가 {0})", N0(BoxUsed.Sum((Fish f) => f.Value * (double)f.Use))), () => Green, Emphasis: false, 560f),
+				new ListElement(() => Math.Min(BoxUsed.Count, 6), boxRows)
+			}, 2f)),
 			new TextElement(() => _status, color, Emphasis: false, 560f),
 			new TextElement(() => _signLog, color, emphasis: false, 560f, TextAlign.Left, shadow: false, 11),
 			new SeparatorElement(),
 			new TextElement(() => (_up.Count != 0) ? (L("오늘 고가(+50%): ") + string.Join(", ", _up.Select((Item u) => u.Name))) : "", color, emphasis: false, 560f, TextAlign.Left, shadow: false, 11),
-			new TextElement(() => (_fish.Count != 0) ? Fmt("가방의 물고기 먼저 사용 (무료, 납품가 {0}): {1}", N0(FishValue), FishText()) : "", null, emphasis: false, 560f, TextAlign.Left, shadow: false, 11),
+			new TextElement(() => (FishOnly.Count != 0) ? Fmt("가방의 물고기 먼저 사용 (무료, 납품가 {0}): {1}", N0(FishOnly.Sum((Fish f) => f.Value * (double)f.Use)), FishText()) : "", null, emphasis: false, 560f, TextAlign.Left, shadow: false, 11),
 			new RowElement(new HudElement[3]
 			{
 				new TextElement(() => L("추천 조합 (메인 + 서브)"), color, Emphasis: false, 400f),
@@ -949,11 +1272,12 @@ internal sealed class Guild : IDisposable
 			new TextElement(delegate
 			{
 				Combo sel = Sel;
-				return (sel == null) ? L("조합을 고르면 여기에 표시돼요") : Fmt("선택: {0} · 비용 {1} · 납품가 {2} · 남는 돈 {3}", ComboText(sel), N0(sel.Cost), N0(sel.Total + _filled + FishValue), Signed(18000 - sel.Cost));
+				return (sel == null) ? L("조합을 고르면 여기에 표시돼요") : (Fmt("선택: {0} · 비용 {1} · 납품가 {2} · 남는 돈 {3}", ComboText(sel), N0(sel.Cost), N0(sel.Total + _filled + sel.FreeValue), Signed(18000 - sel.Cost)) + ((sel.UseA + sel.UseB > 0) ? Fmt(" · 가방 물품 {0}개 사용 (거래소가 {1}만큼)", sel.UseA + sel.UseB, N0(sel.Saved)) : ""));
 			}, null, Emphasis: false, 560f),
 			new ButtonElement(() => CanRun(out why) ? ((!_armed) ? L("구매 후 납품") : Fmt("한 번 더 누르면 진행 ({0}루노)", N0(Sel.Cost))) : why, OnRunClick, () => CanRun(out why), null, () => _armed, 300f),
 			new TextElement(() => _log, null, emphasis: false, 560f, TextAlign.Left, shadow: false, 11),
-			new TextElement(() => L("고가 품목만 사용 · 가격 = 추천가 × 배율 ÷ 500 · 거래소 가격이 계산보다 비싸거나 매물이 모자라면 멈춤 · 다 넣은 뒤에만 출발"), color, emphasis: false, 560f, TextAlign.Left, shadow: false, 11)
+			new TextElement(() => L("선택 상자·가방 물고기를 무료로 먼저 사용 · 구매는 고가 품목만 · 가격 = 추천가 × 배율 ÷ 500 · 거래소 가격이 계산보다 비싸거나 매물이 모자라면 멈춤 · 다 넣은 뒤에만 출발"), color, emphasis: false, 560f, TextAlign.Left, shadow: false, 11),
+			new ButtonElement(() => L("상자 납품 관리"), OpenBoxWin, () => true, null, null, 160f)
 		}, 6f);
 		_win = _s.Windows.Register(new WindowRegistration(new WindowSpec("toolkit.guild", L("길드 납품"), new WindowRect((float)_s.Framework.ScreenWidth - 620f, 160f, 600f, 0f), WindowCategory.Tools, WindowPanelStyle.GlassMenu)
 		{
@@ -964,6 +1288,47 @@ internal sealed class Guild : IDisposable
 		}, root, null, null, delegate
 		{
 			_win?.SetVisible(visible: false);
+		}));
+		BuildBoxWin(color);
+	}
+
+	private void BuildBoxWin(Func<ColorRgba?> color)
+	{
+		HudElement[] rows = new HudElement[BlackIds.Length];
+		for (int num = 0; num < BlackIds.Length; num++)
+		{
+			int i = num;
+			rows[num] = new RowElement(new HudElement[2]
+			{
+				new ButtonElement(() => _blackNames[i], delegate
+				{
+					ToggleBlack(BlackIds[i]);
+				}, () => true, null, () => _black.Contains(BlackIds[i]), 260f),
+				new TextElement(() => _black.Contains(BlackIds[i]) ? L("[블랙리스트]") : "", () => Green, Emphasis: false, 110f)
+			}, 8f, RowJustify.Left);
+		}
+		HudElement root = new ColumnElement(new HudElement[6]
+		{
+			new TextElement(() => L("선택 상자(요리·연금술)는 열 때 오늘 납품 목록에서 가장 비싼 품목으로 골라 무료로 먼저 납품해요. 설정은 캐릭터마다 따로 저장돼요."), color, emphasis: false, 400f, TextAlign.Left, shadow: false, 11),
+			new RowElement(new HudElement[2]
+			{
+				new ButtonElement(() => L("Lv.3 나오는 상자 쓰지 않기"), ToggleNoLv3, () => true, null, () => _noLv3, 260f),
+				new TextElement(() => _noLv3 ? L("[켜짐]") : L("[꺼짐]"), () => _noLv3 ? Green : color(), Emphasis: false, 110f)
+			}, 8f, RowJustify.Left),
+			new SeparatorElement(),
+			new TextElement(() => L("내가 쓸 품목 보호: 아래 이번 시즌 요리 Lv.3(노랑)·연금술 Lv.3(양초·연고) 중 누른 품목은 [블랙리스트]가 돼요. 블랙리스트 품목은 상자에서 고르지 않고, 가방에 있어도 납품에 쓰지 않아요(구매 조합에서도 빠짐). 다시 누르면 풀려요."), color, emphasis: false, 400f, TextAlign.Left, shadow: false, 11),
+			new SeparatorElement(),
+			new ColumnElement(rows, 4f)
+		}, 6f);
+		_boxWin = _s.Windows.Register(new WindowRegistration(new WindowSpec("toolkit.guild.box", L("상자 납품 관리"), new WindowRect((float)_s.Framework.ScreenWidth - 1060f, 160f, 420f, 0f), WindowCategory.Tools, WindowPanelStyle.GlassMenu)
+		{
+			Draggable = true,
+			Closable = true,
+			StartVisible = false,
+			ShouldRender = () => _s.ClientState.Phase == GamePhase.World
+		}, root, null, null, delegate
+		{
+			_boxWin?.SetVisible(visible: false);
 		}));
 	}
 }

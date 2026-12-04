@@ -141,7 +141,7 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 
 	private static readonly ColorRgba StatusOn = new ColorRgba(19f / 51f, 0.827451f, 47f / 85f);
 
-	private const string Version = "3.5.0";
+	private const string Version = "3.6.0";
 
 	private const string Title = "극한 엘리트타겟";
 
@@ -242,6 +242,39 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 		},
 		["미망・빛이 흐르는 들판"] = new(int, int[])[1] { (1, new int[3] { 1955, 1956, 1957 }) }
 	};
+
+	// Normal mobs also targeted in these dungeons (after elites of the same priority)
+	private static readonly Dictionary<string, int[]> ExtraTargets = new Dictionary<string, int[]>
+	{
+		["거울 속의 심판"] = new int[16]
+		{
+			34017, 34018, 34019, 34020, 34021, 34022, 34023, 34024, 34025, 34026,
+			34027, 34028, 34029, 34032, 34033, 34034
+		},
+		["먼 하늘의 신단"] = new int[4] { 190102, 190103, 190104, 190108 }
+	};
+
+	private static bool IsExtra(string dungeon, int id)
+	{
+		if (ExtraTargets.TryGetValue(dungeon.Trim(), out int[] value))
+		{
+			return Array.IndexOf(value, id) >= 0;
+		}
+		return false;
+	}
+
+	private bool IsTarget(Mob m)
+	{
+		if (!m.IsElite)
+		{
+			if (_did != 0L)
+			{
+				return IsExtra(DungeonKey, m.ConfigId);
+			}
+			return false;
+		}
+		return true;
+	}
 
 	private static readonly Dictionary<string, int[]> BossOnlyDungeons = new Dictionary<string, int[]> { ["미망・빛이 흐르는 들판"] = new int[1] { 33420 } };
 
@@ -399,7 +432,7 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 
 	private static string CoreDir => (AppDomain.CurrentDomain.GetData("stellar.toolkit.dir") as string) ?? "";
 
-	private static string CoreInfo => (AppDomain.CurrentDomain.GetData("stellar.toolkit.core") as string) ?? "3.5.0";
+	private static string CoreInfo => (AppDomain.CurrentDomain.GetData("stellar.toolkit.core") as string) ?? "3.6.0";
 
 	private void ApplyWait()
 	{
@@ -539,7 +572,7 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 					eliteNear = true;
 					break;
 				}
-				if (item.IsElite && Named(item) && Tier(excl, item) != 99)
+				if (IsTarget(item) && Named(item) && Tier(excl, item) != 99)
 				{
 					eliteNear = true;
 					break;
@@ -776,7 +809,7 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 			{
 				_guild?.Open();
 			}),
-			HubCard("icon_field.png", () => L("상자 수집"), () => _chest?.CardStatus() ?? "", () => false, delegate
+			HubCard("icon_chest.png", () => L("상자 수집"), () => _chest?.CardStatus() ?? "", () => false, delegate
 			{
 				_chest?.Open();
 			}),
@@ -967,7 +1000,7 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 		_s = services;
 		_api = new GameApi(services);
 		_s.Framework.Update += OnUpdate;
-		_s.Log.Info("[EliteTarget] v3.5.0 loaded");
+		_s.Log.Info("[EliteTarget] v3.6.0 loaded");
 	}
 
 	public void Dispose()
@@ -1315,7 +1348,7 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 
 	private void TargetTick(long now)
 	{
-		_api.Scan(_scan, onlyEliteBoss: true, Math.Max(_range, 50f), out _candidates);
+		_api.Scan(_scan, !(_did != 0L && ExtraTargets.ContainsKey(DungeonKey)), Math.Max(_range, 50f), out _candidates);
 		_bossNear = false;
 		Prio prio = CurrentPriority();
 		List<Mob> list = new List<Mob>(_scan.Count);
@@ -1400,7 +1433,7 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 					_bossNear = true;
 				}
 			}
-			else if (item4.IsElite && item4.Distance <= _range && Named(item4) && Tier(prio, item4) != 99)
+			else if (IsTarget(item4) && item4.Distance <= _range && Named(item4) && Tier(prio, item4) != 99)
 			{
 				list.Add(item4);
 			}
@@ -1410,7 +1443,11 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 		{
 			int num2 = Tier(prio2, a);
 			int num3 = Tier(prio2, b);
-			return (num2 == num3) ? b.Hp.CompareTo(a.Hp) : num2.CompareTo(num3);
+			if (num2 != num3)
+			{
+				return num2.CompareTo(num3);
+			}
+			return (a.IsElite != b.IsElite) ? ((!a.IsElite) ? 1 : (-1)) : b.Hp.CompareTo(a.Hp);
 		});
 		_list = list;
 		_locked = _api.LockedUuid();
@@ -2079,7 +2116,7 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 	private void RememberElite(string dungeon, int id, string name, string rank, long maxHp)
 	{
 		dungeon = dungeon.Trim();
-		if ((!(rank != "엘리트") || !(rank != "정예")) && id > 0 && name.Length != 0 && !name.StartsWith("#") && dungeon.Length != 0)
+		if ((!(rank != "엘리트") || !(rank != "정예") || IsExtra(dungeon, id)) && id > 0 && name.Length != 0 && !name.StartsWith("#") && dungeon.Length != 0)
 		{
 			if (!_knownElites.TryGetValue(dungeon, out Dictionary<string, (long, HashSet<int>)> value))
 			{
@@ -2529,7 +2566,7 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 	{
 		HttpClient httpClient = new HttpClient();
 		httpClient.Timeout = TimeSpan.FromSeconds(30.0);
-		httpClient.DefaultRequestHeaders.UserAgent.ParseAdd("BPSR-Toolkit/3.5.0");
+		httpClient.DefaultRequestHeaders.UserAgent.ParseAdd("BPSR-Toolkit/3.6.0");
 		return httpClient;
 	}
 
@@ -2553,10 +2590,10 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 		{
 			byte[] lv = _s.Data.Read("last_version.txt");
 			string last = (lv != null) ? Encoding.UTF8.GetString(lv).Trim() : "";
-			_updApplied = last.Length > 0 && CoreSig.Compare("3.5.0", last) > 0;
-			if (last != "3.5.0")
+			_updApplied = last.Length > 0 && CoreSig.Compare("3.6.0", last) > 0;
+			if (last != "3.6.0")
 			{
-				_s.Data.Write("last_version.txt", Encoding.UTF8.GetBytes("3.5.0"));
+				_s.Data.Write("last_version.txt", Encoding.UTF8.GetBytes("3.6.0"));
 			}
 		}
 		catch
@@ -2568,10 +2605,10 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 		}
 		if (CoreDir.Length == 0)
 		{
-			_updText = "v3.5.0";
+			_updText = "v3.6.0";
 			return;
 		}
-		_updText = _updApplied ? F("v{0} 업데이트 적용됨 · 새 버전 확인 중…", "3.5.0") : F("v{0} · 업데이트 확인 중…", "3.5.0");
+		_updText = _updApplied ? F("v{0} 업데이트 적용됨 · 새 버전 확인 중…", "3.6.0") : F("v{0} · 업데이트 확인 중…", "3.6.0");
 		Task.Run(async delegate
 		{
 			_ = 1;
@@ -2581,7 +2618,7 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 				HttpResponseMessage httpResponseMessage = await h.GetAsync("https://api.github.com/repos/Atriel1999/bpsr_comprehensive-tool/releases/latest");
 				if (!httpResponseMessage.IsSuccessStatusCode)
 				{
-					_updText = F("v{0} · 업데이트 확인 실패 ({1})", "3.5.0", (int)httpResponseMessage.StatusCode);
+					_updText = F("v{0} · 업데이트 확인 실패 ({1})", "3.6.0", (int)httpResponseMessage.StatusCode);
 					return;
 				}
 				string json = await httpResponseMessage.Content.ReadAsStringAsync();
@@ -2592,12 +2629,12 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 				string text4 = (MiniJson.Str(json, "body") ?? "").Replace("\r", "");
 				if (text.Length == 0 || text2.Length == 0 || text3.Length == 0)
 				{
-					_updText = _updApplied ? F("v{0} 업데이트 적용됨 · 최신", "3.5.0") : F("v{0} · 최신", "3.5.0");
+					_updText = _updApplied ? F("v{0} 업데이트 적용됨 · 최신", "3.6.0") : F("v{0} · 최신", "3.6.0");
 					return;
 				}
-				if (CoreSig.Compare(text, "3.5.0") <= 0)
+				if (CoreSig.Compare(text, "3.6.0") <= 0)
 				{
-					_updText = _updApplied ? F("v{0} 업데이트 적용됨 · 최신", "3.5.0") : F("v{0} · 최신", "3.5.0");
+					_updText = _updApplied ? F("v{0} 업데이트 적용됨 · 최신", "3.6.0") : F("v{0} · 최신", "3.6.0");
 					return;
 				}
 				_updVer = text;
@@ -2607,12 +2644,12 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 					select x.Trim().TrimStart('-', '*', ' ') into x
 					where x.Length > 0
 					select x).Take(3));
-				_updText = F("새 버전 v{0} 있음 (지금 v{1}) · 업데이트를 누르세요", text, "3.5.0");
+				_updText = F("새 버전 v{0} 있음 (지금 v{1}) · 업데이트를 누르세요", text, "3.6.0");
 				_updState = 1;
 			}
 			catch (Exception ex)
 			{
-				_updText = F("v{0} · 업데이트 확인 실패", "3.5.0");
+				_updText = F("v{0} · 업데이트 확인 실패", "3.6.0");
 				try
 				{
 					_s.Log.Warning("[종합툴] update check: " + ex.Message);
