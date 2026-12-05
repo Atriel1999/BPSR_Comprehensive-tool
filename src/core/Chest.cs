@@ -35,7 +35,23 @@ internal sealed partial class Chest : IDisposable
 
 	private IWindowControl? _win;
 
-	private const string StatsFile = "chest_stats.txt";
+	private string StatsFile => (_charId == "0") ? (Pfx + "_stats.txt") : (Pfx + "_stats_" + _charId + ".txt");
+
+	private string _statsChar = "";
+
+	// Reload stats when the character becomes known or changes.
+	private void EnsureStatsChar()
+	{
+		if (_charId != "0" && _statsChar != _charId)
+		{
+			_statsChar = _charId;
+			foreach (string k in new List<string>(_st.Keys))
+			{
+				_st[k] = 0L;
+			}
+			LoadStats();
+		}
+	}
 
 	private const long GapMs = 1000L;
 
@@ -180,9 +196,9 @@ internal sealed partial class Chest : IDisposable
 
 	private long _wallGAt;
 
-	private string WallFile => "chest_wall_" + _scene + ".txt";
+	private string WallFile => Pfx + "_wall_" + _scene + ".txt";
 
-	private const string HelperLua = "\nlocal function S(v) local ok, s = pcall(tostring, v); return ok and s or ('<' .. type(v) .. '>') end\nrawset(_G, '__tk_ch_list', function()\n  local ok, e = pcall(function()\n    local sid = Z.StageMgr.GetCurrentSceneId()\n    local function chest(id) return (id >= 52001 and id <= 52018) or (id >= 120101 and id <= 120203) or (id >= 130001 and id <= 130007) or id == 40001 end\n    local out = {}\n    for _, row in pairs(Z.TableMgr.GetTable('CollectionEntityTableMgr').GetDatas()) do\n      local id, uid, p = row.Id, row.UId, row.Position\n      if type(id) == 'number' and chest(id) and uid and p then\n        out[#out + 1] = string.format('%d,%d,%.3f,%.3f,%.3f', uid, id, p[1] or 0, p[2] or 0, p[3] or 0)\n      end\n    end\n    local cid = 0; pcall(function() cid = Z.ContainerMgr.CharSerialize.charId end)\n    rawset(_G, '__tk_ch_out', S(sid) .. '#' .. S(cid) .. '|' .. table.concat(out, ';'))\n  end)\n  if not ok then rawset(_G, '__tk_ch_out', 'err ' .. S(e)) end\nend)\nrawset(_G, '__tk_ch_hook', function(on)\n  local st = rawget(_G, '__tk_ch_orig')\n  if st then for _, o in ipairs(st) do o[1][o[2]] = o[3] end rawset(_G, '__tk_ch_orig', nil) end\n  if not on then return end\n  local orig = {}\n  local tips = package.loaded['ui.view_model.all_tips_vm']\n  for _, fn in ipairs({ 'ShowTips', 'ShowTipsLang' }) do\n    if tips and type(tips[fn]) == 'function' then\n      local f = tips[fn]; orig[#orig + 1] = { tips, fn, f }\n      tips[fn] = function(...) local a = { ... }; rawset(_G, '__tk_ch_tip', S(a[1])); return f(...) end\n    end\n  end\n  local ivm = package.loaded['ui.view_model.interaction_vm']\n  if ivm and type(ivm.DoInteractionActionBack) == 'function' then\n    local f = ivm.DoInteractionActionBack; orig[#orig + 1] = { ivm, 'DoInteractionActionBack', f }\n    ivm.DoInteractionActionBack = function(ok, uuid, ...) rawset(_G, '__tk_ch_res', S(uuid) .. ':' .. S(ok)); return f(ok, uuid, ...) end\n  end\n  local ntf = package.loaded['zservice.world_ntf_impl']\n  if ntf and type(ntf.NotifyShowItems) == 'function' then\n    local f = ntf.NotifyShowItems; orig[#orig + 1] = { ntf, 'NotifyShowItems', f }\n    ntf.NotifyShowItems = function(...)\n      local a = { ... }\n      pcall(function()\n        local d = a[3]\n        if rawget(_G, '__tk_ch_count') and d and d.type == 4 and type(d.items) == 'table' then\n          local r, l = rawget(_G, '__tk_ch_rose') or 0, rawget(_G, '__tk_ch_luno') or 0\n          for _, it in pairs(d.items) do\n            if type(it) == 'table' then\n              if it.configId == 10005 then r = r + (it.count or 0) elseif it.configId == 10008 then l = l + (it.count or 0) end\n            end\n          end\n          rawset(_G, '__tk_ch_rose', r) rawset(_G, '__tk_ch_luno', l)\n        end\n      end)\n      return f(...)\n    end\n  end\n  rawset(_G, '__tk_ch_orig', orig)\nend)\nrawset(_G, '__tk_ch_go', function(sid, x, y, z)\n  rawset(_G, '__tk_ch_tip', '')\n  local ok, e = pcall(function()\n    local info = Panda.ZGame.GoalPosInfo.New(E.GoalGuideSource.PositionShare, sid, -1, Z.GoalPosType.Position, Vector3.New(x, y, z))\n    local vm = Z.VMMgr.GetVM('path_finding')\n    local r = vm:StartPathFindingByGoalPosInfo(info)\n    rawset(_G, '__tk_ch_out', r and 'ok' or 'no')\n  end)\n  if not ok then rawset(_G, '__tk_ch_out', 'err ' .. S(e)) end\nend)\nrawset(_G, '__tk_ch_poll', function(uuid)\n  local sid, pf, idx, ex = 0, false, 0, false\n  pcall(function() sid = Z.StageMgr.GetCurrentSceneId() end)\n  pcall(function() pf = Z.ZPathFindingMgr.IsPathFinding and true or false end)\n  pcall(function()\n    for i, d in ipairs(Z.DataMgr.Get('interaction_data'):GetData()) do\n      if d.templateId_ == 1001 and d.uuid_ == uuid then idx = i break end\n    end\n  end)\n  pcall(function() ex = Z.EntityMgr:GetEntity(uuid) ~= nil end)\n  rawset(_G, '__tk_ch_out', string.format('%s|%s|%d|%s|%s|%s|%s|%s', S(sid), S(pf), idx,\n    S(rawget(_G, '__tk_ch_tip') or ''), S(rawget(_G, '__tk_ch_res') or ''), S(rawget(_G, '__tk_ch_rose') or 0), S(rawget(_G, '__tk_ch_luno') or 0), S(ex)))\nend)\nrawset(_G, '__tk_ch_open', function(idx)\n  rawset(_G, '__tk_ch_res', '') rawset(_G, '__tk_ch_rose', 0) rawset(_G, '__tk_ch_luno', 0) rawset(_G, '__tk_ch_count', true)\n  local ok, e = pcall(function() Z.VMMgr.GetVM('interaction').OnPointClickListener(idx) end)\n  rawset(_G, '__tk_ch_out', ok and 'ok' or ('err ' .. S(e)))\nend)\nrawset(_G, '__tk_ch_begincount', function() rawset(_G, '__tk_ch_res', '') rawset(_G, '__tk_ch_rose', 0) rawset(_G, '__tk_ch_luno', 0) rawset(_G, '__tk_ch_count', true) rawset(_G, '__tk_ch_tip', '') end)\nrawset(_G, '__tk_ch_endcount', function() rawset(_G, '__tk_ch_count', nil) end)\nrawset(_G, '__tk_ch_stopnav', function()\n  pcall(function() Z.ZPathFindingMgr:StopPathFinding(false) end)\nend)\nrawset(_G, '__tk_ch_riding', function()\n  local e = Z.EntityMgr.PlayerEnt\n  local id, isr, st, up, dn = 0, 'na', 'na', 'na', 'na'\n  pcall(function() id = e:GetLuaRidingId() or 0 end)\n  pcall(function() isr = S(e:IsRiding()) end)\n  if isr == 'na' then pcall(function() local v = e.IsRiding; if type(v) == 'boolean' then isr = S(v) end end) end\n  pcall(function() st = S(e:GetLuaRideStage()) end)\n  pcall(function() up = S(E.ERideStage.ERideUp); dn = S(E.ERideStage.ERideDown) end)\n  local on = (tonumber(id) or 0) > 0 or isr == 'true'\n  rawset(_G, '__tk_ch_out', (on and '1' or '0') .. '|id ' .. S(id) .. ' IsRiding ' .. isr .. ' stage ' .. st .. ' (up ' .. up .. ' down ' .. dn .. ')')\nend)\nrawset(_G, '__tk_ch_portals', function()\n  local ok, e = pcall(function()\n    local sid = Z.StageMgr.GetCurrentSceneId()\n    local sp = {}\n    for _, r in pairs(Z.TableMgr.GetTable('ScenePointInfoTableMgr').GetDatas()) do sp[r.UId] = r.Position end\n    local vm = Z.VMMgr.GetVM('map')\n    local o = {}\n    for _, r in pairs(Z.TableMgr.GetTable('TransferTableMgr').GetDatas()) do\n      if r.MapId == sid then\n        local p = sp[r.ScenePoint]\n        local un = false\n        pcall(function() un = vm.CheckTransferPointUnlock(r.Id) and true or false end)\n        if p and un then\n          local nm = (S(r.Name):gsub('[,;|]', ' '))\n          o[#o + 1] = string.format('%d,%.3f,%.3f,%.3f,%s', r.Id, p[1] or 0, p[2] or 0, p[3] or 0, nm)\n        end\n      end\n    end\n    rawset(_G, '__tk_ch_out', table.concat(o, ';'))\n  end)\n  if not ok then rawset(_G, '__tk_ch_out', 'err ' .. S(e)) end\nend)\nrawset(_G, '__tk_ch_tp', function(sid, id)\n  rawset(_G, '__tk_ch_tpres', 'busy')\n  local ok, e = pcall(function()\n    local vm = Z.VMMgr.GetVM('map')\n    local cs = Z.CancelSource.Rent()\n    vm.CheckTeleport(function()\n      Z.CoroUtil.create_coro_xpcall(function()\n        local ok2, r = pcall(function() return vm.AsyncUserTp(sid, id, cs:CreateToken()) end)\n        rawset(_G, '__tk_ch_tpres', ok2 and ('ok ' .. S(r)) or ('err ' .. S(r)))\n      end)()\n    end)\n  end)\n  rawset(_G, '__tk_ch_out', ok and 'ok' or ('err ' .. S(e)))\nend)\nrawset(_G, '__tk_ch_tpstate', function() rawset(_G, '__tk_ch_out', S(rawget(_G, '__tk_ch_tpres') or '')) end)\nrawset(_G, '__tk_ch_walls', function()\n  local ok, e = pcall(function()\n    local w = {}\n    for _, r in pairs(Z.TableMgr.GetTable('SceneObjectEntityGlobalTableMgr').GetDatas()) do\n      local p = r.Position\n      if r.Id == 54001 and type(p) == 'table' then w[#w + 1] = p end\n    end\n    local o = {}\n    for _, r in pairs(Z.TableMgr.GetTable('CollectionEntityTableMgr').GetDatas()) do\n      local p = r.Position\n      if type(p) == 'table' and r.UId then\n        for _, q in ipairs(w) do\n          local dx, dy, dz = (p[1] or 0) - (q[1] or 0), (p[2] or 0) - (q[2] or 0), (p[3] or 0) - (q[3] or 0)\n          if dx * dx + dy * dy + dz * dz <= 4 then o[#o + 1] = S(r.UId) break end\n        end\n      end\n    end\n    rawset(_G, '__tk_ch_out', table.concat(o, ','))\n  end)\n  if not ok then rawset(_G, '__tk_ch_out', 'err ' .. S(e)) end\nend)\nrawset(_G, '__tk_ch_dismount', function()\n  local tip = S(rawget(_G, '__tk_ch_tip') or '')\n  rawset(_G, '__tk_ch_tip', '')\n  local ok, r = pcall(function() return Z.VMMgr.GetVM('vehicle').StopRide() end)\n  rawset(_G, '__tk_ch_out', (ok and ('ok ' .. S(r)) or ('err ' .. S(r))) .. ', 직전 안내 ' .. (tip == '' and '없음' or tip))\nend)";
+	private const string HelperLua = "\nlocal function S(v) local ok, s = pcall(tostring, v); return ok and s or ('<' .. type(v) .. '>') end\nrawset(_G, '__tk_ch_list', function(kind)\n  local ok, e = pcall(function()\n    local sid = Z.StageMgr.GetCurrentSceneId()\n    local CT, bc = Z.TableMgr.GetTable('CollectionTableMgr'), {}\n    local function book(id) if bc[id] == nil then local b = false; pcall(function() local t = CT.GetRow(id).InteractionTemplate[1]; b = (t[2] == 1006) end); bc[id] = b end return bc[id] end\n    local function chest(id) return (id >= 52001 and id <= 52018) or (id >= 120101 and id <= 120203) or (id >= 130001 and id <= 130007) or id == 40001 end\n    local out = {}\n    for _, row in pairs(Z.TableMgr.GetTable('CollectionEntityTableMgr').GetDatas()) do\n      local id, uid, p = row.Id, row.UId, row.Position\n      if type(id) == 'number' and ((kind == 'book' and book(id)) or (kind ~= 'book' and chest(id))) and uid and p then\n        out[#out + 1] = string.format('%d,%d,%.3f,%.3f,%.3f', uid, id, p[1] or 0, p[2] or 0, p[3] or 0)\n      end\n    end\n    local cid = 0; pcall(function() cid = Z.ContainerMgr.CharSerialize.charId end)\n    rawset(_G, '__tk_ch_out', S(sid) .. '#' .. S(cid) .. '|' .. table.concat(out, ';'))\n  end)\n  if not ok then rawset(_G, '__tk_ch_out', 'err ' .. S(e)) end\nend)\nrawset(_G, '__tk_ch_hook', function(on)\n  local st = rawget(_G, '__tk_ch_orig')\n  if st then for _, o in ipairs(st) do o[1][o[2]] = o[3] end rawset(_G, '__tk_ch_orig', nil) end\n  if not on then return end\n  local orig = {}\n  local tips = package.loaded['ui.view_model.all_tips_vm']\n  for _, fn in ipairs({ 'ShowTips', 'ShowTipsLang' }) do\n    if tips and type(tips[fn]) == 'function' then\n      local f = tips[fn]; orig[#orig + 1] = { tips, fn, f }\n      tips[fn] = function(...) local a = { ... }; rawset(_G, '__tk_ch_tip', S(a[1])); return f(...) end\n    end\n  end\n  local ivm = package.loaded['ui.view_model.interaction_vm']\n  if ivm and type(ivm.DoInteractionActionBack) == 'function' then\n    local f = ivm.DoInteractionActionBack; orig[#orig + 1] = { ivm, 'DoInteractionActionBack', f }\n    ivm.DoInteractionActionBack = function(ok, uuid, ...) rawset(_G, '__tk_ch_res', S(uuid) .. ':' .. S(ok)); return f(ok, uuid, ...) end\n  end\n  local ntf = package.loaded['zservice.world_ntf_impl']\n  if ntf and type(ntf.NotifyShowItems) == 'function' then\n    local f = ntf.NotifyShowItems; orig[#orig + 1] = { ntf, 'NotifyShowItems', f }\n    ntf.NotifyShowItems = function(...)\n      local a = { ... }\n      pcall(function()\n        local d = a[3]\n        if rawget(_G, '__tk_ch_count') and d and d.type == 4 and type(d.items) == 'table' then\n          local r, l = rawget(_G, '__tk_ch_rose') or 0, rawget(_G, '__tk_ch_luno') or 0\n          for _, it in pairs(d.items) do\n            if type(it) == 'table' then\n              if it.configId == 10005 then r = r + (it.count or 0) elseif it.configId == 10008 then l = l + (it.count or 0) end\n            end\n          end\n          rawset(_G, '__tk_ch_rose', r) rawset(_G, '__tk_ch_luno', l)\n        end\n      end)\n      return f(...)\n    end\n  end\n  rawset(_G, '__tk_ch_orig', orig)\nend)\nrawset(_G, '__tk_ch_go', function(sid, x, y, z)\n  rawset(_G, '__tk_ch_tip', '')\n  local ok, e = pcall(function()\n    local info = Panda.ZGame.GoalPosInfo.New(E.GoalGuideSource.PositionShare, sid, -1, Z.GoalPosType.Position, Vector3.New(x, y, z))\n    local vm = Z.VMMgr.GetVM('path_finding')\n    local r = vm:StartPathFindingByGoalPosInfo(info)\n    rawset(_G, '__tk_ch_out', r and 'ok' or 'no')\n  end)\n  if not ok then rawset(_G, '__tk_ch_out', 'err ' .. S(e)) end\nend)\nrawset(_G, '__tk_ch_poll', function(uuid, tmpl)\n  local sid, pf, idx, ex = 0, false, 0, false\n  pcall(function() sid = Z.StageMgr.GetCurrentSceneId() end)\n  pcall(function() pf = Z.ZPathFindingMgr.IsPathFinding and true or false end)\n  pcall(function()\n    for i, d in ipairs(Z.DataMgr.Get('interaction_data'):GetData()) do\n      if d.templateId_ == (tmpl or 1001) and d.uuid_ == uuid then idx = i break end\n    end\n  end)\n  pcall(function() ex = Z.EntityMgr:GetEntity(uuid) ~= nil end)\n  rawset(_G, '__tk_ch_out', string.format('%s|%s|%d|%s|%s|%s|%s|%s', S(sid), S(pf), idx,\n    S(rawget(_G, '__tk_ch_tip') or ''), S(rawget(_G, '__tk_ch_res') or ''), S(rawget(_G, '__tk_ch_rose') or 0), S(rawget(_G, '__tk_ch_luno') or 0), S(ex)))\nend)\nrawset(_G, '__tk_ch_open', function(idx)\n  rawset(_G, '__tk_ch_res', '') rawset(_G, '__tk_ch_rose', 0) rawset(_G, '__tk_ch_luno', 0) rawset(_G, '__tk_ch_count', true)\n  local ok, e = pcall(function() Z.VMMgr.GetVM('interaction').OnPointClickListener(idx) end)\n  rawset(_G, '__tk_ch_out', ok and 'ok' or ('err ' .. S(e)))\nend)\nrawset(_G, '__tk_ch_begincount', function() rawset(_G, '__tk_ch_res', '') rawset(_G, '__tk_ch_rose', 0) rawset(_G, '__tk_ch_luno', 0) rawset(_G, '__tk_ch_count', true) rawset(_G, '__tk_ch_tip', '') end)\nrawset(_G, '__tk_ch_endcount', function() rawset(_G, '__tk_ch_count', nil) end)\nrawset(_G, '__tk_ch_stopnav', function()\n  pcall(function() Z.ZPathFindingMgr:StopPathFinding(false) end)\nend)\nrawset(_G, '__tk_ch_riding', function()\n  local e = Z.EntityMgr.PlayerEnt\n  local id, isr, st, up, dn = 0, 'na', 'na', 'na', 'na'\n  pcall(function() id = e:GetLuaRidingId() or 0 end)\n  pcall(function() isr = S(e:IsRiding()) end)\n  if isr == 'na' then pcall(function() local v = e.IsRiding; if type(v) == 'boolean' then isr = S(v) end end) end\n  pcall(function() st = S(e:GetLuaRideStage()) end)\n  pcall(function() up = S(E.ERideStage.ERideUp); dn = S(E.ERideStage.ERideDown) end)\n  local on = (tonumber(id) or 0) > 0 or isr == 'true'\n  rawset(_G, '__tk_ch_out', (on and '1' or '0') .. '|id ' .. S(id) .. ' IsRiding ' .. isr .. ' stage ' .. st .. ' (up ' .. up .. ' down ' .. dn .. ')')\nend)\nrawset(_G, '__tk_ch_portals', function()\n  local ok, e = pcall(function()\n    local sid = Z.StageMgr.GetCurrentSceneId()\n    local sp = {}\n    for _, r in pairs(Z.TableMgr.GetTable('ScenePointInfoTableMgr').GetDatas()) do sp[r.UId] = r.Position end\n    local vm = Z.VMMgr.GetVM('map')\n    local o = {}\n    for _, r in pairs(Z.TableMgr.GetTable('TransferTableMgr').GetDatas()) do\n      if r.MapId == sid then\n        local p = sp[r.ScenePoint]\n        local un = false\n        pcall(function() un = vm.CheckTransferPointUnlock(r.Id) and true or false end)\n        if p and un then\n          local nm = (S(r.Name):gsub('[,;|]', ' '))\n          o[#o + 1] = string.format('%d,%.3f,%.3f,%.3f,%s', r.Id, p[1] or 0, p[2] or 0, p[3] or 0, nm)\n        end\n      end\n    end\n    rawset(_G, '__tk_ch_out', table.concat(o, ';'))\n  end)\n  if not ok then rawset(_G, '__tk_ch_out', 'err ' .. S(e)) end\nend)\nrawset(_G, '__tk_ch_tp', function(sid, id)\n  rawset(_G, '__tk_ch_tpres', 'busy')\n  local ok, e = pcall(function()\n    local vm = Z.VMMgr.GetVM('map')\n    local cs = Z.CancelSource.Rent()\n    vm.CheckTeleport(function()\n      Z.CoroUtil.create_coro_xpcall(function()\n        local ok2, r = pcall(function() return vm.AsyncUserTp(sid, id, cs:CreateToken()) end)\n        rawset(_G, '__tk_ch_tpres', ok2 and ('ok ' .. S(r)) or ('err ' .. S(r)))\n      end)()\n    end)\n  end)\n  rawset(_G, '__tk_ch_out', ok and 'ok' or ('err ' .. S(e)))\nend)\nrawset(_G, '__tk_ch_tpstate', function() rawset(_G, '__tk_ch_out', S(rawget(_G, '__tk_ch_tpres') or '')) end)\nrawset(_G, '__tk_ch_walls', function()\n  local ok, e = pcall(function()\n    local w = {}\n    for _, r in pairs(Z.TableMgr.GetTable('SceneObjectEntityGlobalTableMgr').GetDatas()) do\n      local p = r.Position\n      if r.Id == 54001 and type(p) == 'table' then w[#w + 1] = p end\n    end\n    local o = {}\n    for _, r in pairs(Z.TableMgr.GetTable('CollectionEntityTableMgr').GetDatas()) do\n      local p = r.Position\n      if type(p) == 'table' and r.UId then\n        for _, q in ipairs(w) do\n          local dx, dy, dz = (p[1] or 0) - (q[1] or 0), (p[2] or 0) - (q[2] or 0), (p[3] or 0) - (q[3] or 0)\n          if dx * dx + dy * dy + dz * dz <= 4 then o[#o + 1] = S(r.UId) break end\n        end\n      end\n    end\n    rawset(_G, '__tk_ch_out', table.concat(o, ','))\n  end)\n  if not ok then rawset(_G, '__tk_ch_out', 'err ' .. S(e)) end\nend)\nrawset(_G, '__tk_ch_dismount', function()\n  local tip = S(rawget(_G, '__tk_ch_tip') or '')\n  rawset(_G, '__tk_ch_tip', '')\n  local ok, r = pcall(function() return Z.VMMgr.GetVM('vehicle').StopRide() end)\n  rawset(_G, '__tk_ch_out', (ok and ('ok ' .. S(r)) or ('err ' .. S(r))) .. ', tip ' .. (tip == '' and '-' or tip))\nend)";
 
 	private bool Running
 	{
@@ -198,9 +214,9 @@ internal sealed partial class Chest : IDisposable
 
 	private long Opened => _st["common"] + _st["epic"] + _st["lux"] + _st["other"];
 
-	private string DoneFile => "chest_done_" + _charId + "_" + _scene + ".txt";
+	private string DoneFile => Pfx + "_done_" + _charId + "_" + _scene + ".txt";
 
-	private string BlackFile => "chest_black_" + _scene + ".txt";
+	private string BlackFile => Pfx + "_black_" + _scene + ".txt";
 
 	private double DistTo(Box b)
 	{
@@ -248,11 +264,11 @@ internal sealed partial class Chest : IDisposable
 				_harmony.Patch(original, new HarmonyMethod(typeof(Chest).GetMethod("RangePrefix", BindingFlags.Static | BindingFlags.NonPublic)));
 				_patched = true;
 			}
-			type.GetMethod("AddInteractionUI", BindingFlags.Instance | BindingFlags.Public).Invoke(obj, new object[3] { uuid, 1001, -1 });
+			type.GetMethod("AddInteractionUI", BindingFlags.Instance | BindingFlags.Public).Invoke(obj, new object[3] { uuid, Tmpl, -1 });
 			_forceRange = true;
 			try
 			{
-				type.GetMethod("BeginInteraction", BindingFlags.Instance | BindingFlags.Public).Invoke(obj, new object[4] { uuid, 1001, 1001, -1 });
+				type.GetMethod("BeginInteraction", BindingFlags.Instance | BindingFlags.Public).Invoke(obj, new object[4] { uuid, Tmpl, Tmpl, -1 });
 			}
 			finally
 			{
@@ -267,11 +283,45 @@ internal sealed partial class Chest : IDisposable
 		}
 	}
 
-	public Chest(IPluginServices s, Func<string, string> l, Func<(bool, float, float, float)> myPos)
+	// 3.6.1: the same collector also runs for books (reading, interaction template 1006) in its own window.
+	private readonly bool _book;
+
+	private string Pfx => _book ? "book" : "chest";
+
+	private int Tmpl => _book ? 1006 : 1001;
+
+	private string ListCall => _book ? "__tk_ch_list('book')" : "__tk_ch_list()";
+
+	private static readonly List<Chest> _all = new List<Chest>();
+
+	// Both windows share the same Lua hooks, so only one may collect or track at a time.
+	private bool OtherBusy
+	{
+		get
+		{
+			foreach (Chest c in _all)
+			{
+				if (c != this && (c.Running || c._trkOn))
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+	}
+
+	private static string BookText(string ko)
+	{
+		return ko.Replace("이미 연 상자", "이미 읽은 책").Replace("상자를", "책을").Replace("상자가", "책이").Replace("상자는", "책은").Replace("상자와", "책과").Replace("상자로", "책으로").Replace("상자", "책");
+	}
+
+	public Chest(IPluginServices s, Func<string, string> l, Func<(bool, float, float, float)> myPos, bool book = false)
 	{
 		_s = s;
-		L = l;
+		_book = book;
+		L = book ? ((string k) => l(BookText(k))) : l;
 		_myPos = myPos;
+		_all.Add(this);
 	}
 
 	public void Init()
@@ -285,6 +335,7 @@ internal sealed partial class Chest : IDisposable
 	{
 		try
 		{
+			LocalizeMapNames();
 			_win?.SetVisible(visible: true);
 			_win?.BringToFront();
 		}
@@ -295,6 +346,7 @@ internal sealed partial class Chest : IDisposable
 
 	public void Dispose()
 	{
+		_all.Remove(this);
 		Stop("");
 		try
 		{
@@ -374,7 +426,7 @@ internal sealed partial class Chest : IDisposable
 
 	private string BoxText(Box b)
 	{
-		return F("{0} 상자 (번호 {1})", GradeName(b.Cfg), b.Uid);
+		return _book ? F("책 (번호 {0})", b.Uid) : F("{0} 상자 (번호 {1})", GradeName(b.Cfg), b.Uid);
 	}
 
 	private void Event(string s)
@@ -382,7 +434,7 @@ internal sealed partial class Chest : IDisposable
 		_last = s;
 		try
 		{
-			string name = "chest_log_" + DateTime.Now.ToString("yyyyMMdd") + ".txt";
+			string name = Pfx + "_log_" + DateTime.Now.ToString("yyyyMMdd") + ".txt";
 			byte[] array = _s.Data.Read(name);
 			string s2 = DateTime.Now.ToString("HH:mm:ss ") + s + "\n";
 			byte[] bytes = Encoding.UTF8.GetBytes(s2);
@@ -448,6 +500,10 @@ internal sealed partial class Chest : IDisposable
 	private void LoadBlack()
 	{
 		_black.Clear();
+		if (_bundledBlack.TryGetValue(_scene, out var bundled))
+		{
+			_black.UnionWith(bundled);
+		}
 		try
 		{
 			byte[] array = _s.Data.Read(BlackFile);
@@ -529,7 +585,7 @@ internal sealed partial class Chest : IDisposable
 		{
 			_st["skip"]++;
 			SaveStats();
-			AddWall(box, "이동 기능 없음");
+			AddWall(box, L("이동 기능 없음"));
 			Event(F("{0}: 바람의 장벽 안내 → 이동 기능을 못 켜서 → 장벽 목록에 적고 다음", BoxText(box)));
 			NextBox(1000L);
 			return;
@@ -837,6 +893,11 @@ internal sealed partial class Chest : IDisposable
 
 	private void AskStart()
 	{
+		if (OtherBusy)
+		{
+			_stopReason = L("다른 수집 창(상자/책)이 돌고 있어요. 그쪽을 멈춘 뒤 시작하세요");
+			return;
+		}
 		if (_state == "")
 		{
 			_tourPending = false;
@@ -860,6 +921,7 @@ internal sealed partial class Chest : IDisposable
 			return;
 		}
 		_state = "";
+		TrackOff(L("자동 수집을 시작해서 끔"));
 		if (_tourPending)
 		{
 			_tourPending = false;
@@ -872,7 +934,7 @@ internal sealed partial class Chest : IDisposable
 	// Collect chests of the current map (split out of Start so the map tour can call it).
 	private void Begin()
 	{
-		string text = Call("__tk_ch_list()");
+		string text = Call(ListCall);
 		if (text.StartsWith("err"))
 		{
 			_stopReason = L("상자 목록을 못 읽었어요: ") + text.Substring(3).Trim();
@@ -888,6 +950,8 @@ internal sealed partial class Chest : IDisposable
 		int num2 = text2.IndexOf('#');
 		int.TryParse((num2 < 0) ? text2 : text2.Substring(0, num2), out _scene);
 		_charId = ((num2 < 0) ? "0" : text2.Substring(num2 + 1).Trim());
+		EnsureStatsChar();
+		BookSync();
 		_list = new List<Box>();
 		string[] array = text.Substring(num + 1).Split(';', StringSplitOptions.RemoveEmptyEntries);
 		for (int i = 0; i < array.Length; i++)
@@ -906,13 +970,18 @@ internal sealed partial class Chest : IDisposable
 			}
 		}
 		_list.Sort((Box a, Box b) => a.Uid.CompareTo(b.Uid));
+		if (_book)
+		{
+			// event books are tracking only (bottom of the window)
+			_list.RemoveAll((Box b) => IsEventBook(b.Cfg));
+		}
 		if (_list.Count == 0)
 		{
 			_stopReason = L("이 맵에는 상자가 없어요");
 			return;
 		}
 		int wallCount = 0;
-		string walls = Call("__tk_ch_walls()");
+		string walls = _book ? "" : Call("__tk_ch_walls()");
 		if (!walls.StartsWith("err"))
 		{
 			HashSet<long> hashSet = new HashSet<long>();
@@ -1058,6 +1127,10 @@ internal sealed partial class Chest : IDisposable
 	{
 		if (!Running)
 		{
+			if (_trkOn)
+			{
+				TrackTick(Environment.TickCount64);
+			}
 			return;
 		}
 		long tickCount = Environment.TickCount64;
@@ -1075,7 +1148,7 @@ internal sealed partial class Chest : IDisposable
 			return;
 		}
 		Box box = _box;
-		string[] array = Call("__tk_ch_poll(" + box.Uuid.ToString(CultureInfo.InvariantCulture) + ")").Split('|');
+		string[] array = Call("__tk_ch_poll(" + box.Uuid.ToString(CultureInfo.InvariantCulture) + "," + Tmpl.ToString(CultureInfo.InvariantCulture) + ")").Split('|');
 		if (array.Length < 8)
 		{
 			return;
@@ -1222,6 +1295,23 @@ internal sealed partial class Chest : IDisposable
 			break;
 		}
 		case "arrive":
+			// 3.4.37: the absent check used to run only while navigating; a short hop to a nearby chest skipped it
+			if (result2 <= 0 && !flag2)
+			{
+				if (_absentSince == 0L)
+				{
+					_absentSince = tickCount;
+				}
+				else if (tickCount - _absentSince >= 2000)
+				{
+					Call("__tk_ch_stopnav()");
+					AddDone(box.Uid);
+					Event(F("{0}: 도착했는데 상자가 없음(이미 연 상자, 거리 {1}m) → 기억하고 다음", BoxText(box), N0(DistTo(box))));
+					NextBox(1000L);
+				}
+				break;
+			}
+			_absentSince = 0L;
 			if (result2 > 0)
 			{
 				_state = "wait";
@@ -1277,7 +1367,11 @@ internal sealed partial class Chest : IDisposable
 				Call("__tk_ch_endcount()");
 				_st["fail"]++;
 				SaveStats();
-				Event(F("{0}: 원거리 열기 실패{1} → 다음", BoxText(box), (text == "4952") ? L(" (너무 멀다고 거절)") : ""));
+				if (!flag2)
+				{
+					AddDone(box.Uid);
+				}
+				Event(F("{0}: 원거리 열기 실패{1}{2} → 다음", BoxText(box), (text == "4952") ? L(" (너무 멀다고 거절)") : "", flag2 ? L(" · 상자 있음") : L(" · 상자 없음 → 이미 연 상자로 기억")));
 				NextBox(1000L);
 			}
 			break;
@@ -1296,7 +1390,7 @@ internal sealed partial class Chest : IDisposable
 						_st["luno"] += (long)result4;
 						SaveStats();
 						AddDone(box.Uid);
-						Event(F("{0}: 열기 성공 · 장미석 {1} · 루노 {2}", BoxText(box), N0(result3), N0(result4)));
+						Event(_book ? F("{0}: 읽기 성공", BoxText(box)) : F("{0}: 열기 성공 · 장미석 {1} · 루노 {2}", BoxText(box), N0(result3), N0(result4)));
 						NextBox(1000L);
 					}
 				}
@@ -1372,7 +1466,7 @@ internal sealed partial class Chest : IDisposable
 	{
 		try
 		{
-			byte[] array = _s.Data.Read("chest_stats.txt");
+			byte[] array = _s.Data.Read(StatsFile) ?? ((_charId != "0") ? _s.Data.Read(Pfx + "_stats.txt") : null);
 			if (array == null)
 			{
 				return;
@@ -1402,7 +1496,7 @@ internal sealed partial class Chest : IDisposable
 				stringBuilder.Append(item.Key).Append('=').Append(item.Value)
 					.Append('\n');
 			}
-			_s.Data.Write("chest_stats.txt", Encoding.UTF8.GetBytes(stringBuilder.ToString()));
+			_s.Data.Write(StatsFile, Encoding.UTF8.GetBytes(stringBuilder.ToString()));
 		}
 		catch
 		{
@@ -1450,7 +1544,7 @@ internal sealed partial class Chest : IDisposable
 		}
 		if (!(_stopReason != ""))
 		{
-			return L("멈춤 · [상자 수집 시작]을 누르면 확인 후 시작해요");
+			return L("멈춤 · 아래 목록에서 맵을 고르고 [선택한 맵 돌기]를 누르면 확인 후 시작해요");
 		}
 		return L("멈춤 · ") + _stopReason;
 	}
@@ -1462,7 +1556,8 @@ internal sealed partial class Chest : IDisposable
 		{
 			new RowElement(new HudElement[4]
 			{
-				new ButtonElement(() => L("상자 수집 시작"), AskStart, () => _state == "", null, null, 150f),
+				// 3.6.x: start only from the map list (pick the current map to collect just this map)
+				new ButtonElement(() => F("선택한 맵 돌기 ({0}개)", _sel.Count), AskTour, () => _state == "" && _sel.Count > 0, null, null, 170f),
 				new ButtonElement(() => L("확인"), Start, () => _state == "confirm", null, () => _state == "confirm", 80f),
 				new ButtonElement(() => L("취소"), CancelStart, () => _state == "confirm", null, null, 80f),
 				new ButtonElement(() => L("중지"), delegate
@@ -1473,8 +1568,8 @@ internal sealed partial class Chest : IDisposable
 			new TextElement(StateText, null, Emphasis: false, 480f),
 			new TextElement(() => _last, color, emphasis: false, 480f, TextAlign.Left, shadow: false, 11),
 			new SeparatorElement(),
-			new TextElement(() => F("열기 성공 {0}개: 일반 {1} · 고급 {2} · 호화 {3} · 기타 {4}", Opened, _st["common"], _st["epic"], _st["lux"], _st["other"]), null, Emphasis: false, 480f),
-			new TextElement(() => F("얻은 장미석(귀속) {0} · 루노(귀속) {1}", N0(_st["rose"]), N0(_st["luno"])), null, Emphasis: false, 480f),
+			new TextElement(() => _book ? F("읽기 성공 {0}개", Opened) : F("열기 성공 {0}개: 일반 {1} · 고급 {2} · 호화 {3} · 기타 {4}", Opened, _st["common"], _st["epic"], _st["lux"], _st["other"]), null, Emphasis: false, 480f),
+			new TextElement(() => _book ? "" : F("얻은 장미석(귀속) {0} · 루노(귀속) {1}", N0(_st["rose"]), N0(_st["luno"])), null, Emphasis: false, 480f),
 			new TextElement(() => F("길안내 불가 {0} · F 버튼 없음 {1} · 열기 실패 {2}", _st["nopath"], _st["skip"], _st["fail"]), color, Emphasis: false, 480f),
 			new ButtonElement(() => (!_remoteOn) ? L("벽에 막히면 원거리 열기(5m 이내): 꺼짐") : L("벽에 막히면 원거리 열기(5m 이내): 켜짐"), delegate
 			{
@@ -1485,8 +1580,19 @@ internal sealed partial class Chest : IDisposable
 			new TextElement(() => L("지금 맵 상자를 가까운 순서로 게임 길안내 → F 버튼이 뜨면 열기. 길안내가 안 되는 상자는 맵별로 기억해서 다음부터 뺌. F 버튼이 안 뜨는 상자는 이번 실행에서만 건너뜀. 자세한 기록: plugindata 의 chest_log_날짜.txt. 맵을 바꾸면 멈춤. 장미석·루노는 상자를 연 직후 받은 보상 알림에서만 셈"), color, emphasis: false, 480f, TextAlign.Left, shadow: false, 11)
 		};
 		items.AddRange(TourElements(color));
+		// No-path chest tracker at the very bottom (user request)
+		items.Add(new SeparatorElement());
+		items.Add(new ButtonElement(() => (_trkOn && !_trkEvent) ? L("길안내 불가 상자 추적: 켜짐") : L("길안내 불가 상자 추적: 꺼짐"), TrackToggle, () => _trkOn || !Running, null, () => _trkOn && !_trkEvent, 260f));
+		items.Add(new TextElement(() => (_trkOn && _trkEvent) ? "" : TrackText(), null, Emphasis: false, 480f));
+		if (_book)
+		{
+			// S4 event books, tracking only (user request)
+			items.Add(new SeparatorElement());
+			items.Add(new ButtonElement(() => (_trkOn && _trkEvent) ? L("이벤트 수집물 추적 (별과 불꽃의 밤): 켜짐") : L("이벤트 수집물 추적 (별과 불꽃의 밤): 꺼짐"), TrackToggleEvent, () => _trkOn || !Running, null, () => _trkOn && _trkEvent, 300f));
+			items.Add(new TextElement(EventText, null, Emphasis: false, 480f));
+		}
 		HudElement root = new ColumnElement(items.ToArray(), 6f);
-		_win = _s.Windows.Register(new WindowRegistration(new WindowSpec("toolkit.chest", L("상자 수집"), new WindowRect((float)_s.Framework.ScreenWidth - 540f, 200f, 520f, 0f), WindowCategory.Tools, WindowPanelStyle.GlassMenu)
+		_win = _s.Windows.Register(new WindowRegistration(new WindowSpec(_book ? "toolkit.book" : "toolkit.chest", L("상자 수집"), new WindowRect((float)_s.Framework.ScreenWidth - (_book ? 560f : 540f), _book ? 230f : 200f, 520f, 0f), WindowCategory.Tools, WindowPanelStyle.GlassMenu)
 		{
 			Draggable = true,
 			Closable = true,

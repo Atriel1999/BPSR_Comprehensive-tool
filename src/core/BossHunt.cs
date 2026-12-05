@@ -274,9 +274,12 @@ end)";
 	{
 		try
 		{
-			if (_all.Count == 0)
+			// Names come from game tables in the game language: reload when the language changed (scene 9 name differs).
+			string probe = LangProbe();
+			if (_all.Count == 0 || (!Running && probe != _listProbe))
 			{
 				LoadList();
+				_listProbe = probe;
 			}
 			_win?.SetVisible(visible: true);
 			_win?.BringToFront();
@@ -364,6 +367,13 @@ end)";
 	private static string Q(string s)
 	{
 		return "'" + s.Replace("\\", "").Replace("'", "") + "'";
+	}
+
+	private string _listProbe = "";
+
+	private string LangProbe()
+	{
+		return Call("pcall(function() rawset(_G,'__bh_out', tostring(Z.TableMgr.GetTable('SceneTableMgr').GetRow(9, true).Name)) end)");
 	}
 
 	// ── 목록 ──

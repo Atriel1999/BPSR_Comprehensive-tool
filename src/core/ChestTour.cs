@@ -21,11 +21,53 @@ internal sealed partial class Chest
 		public string Name = "";
 
 		public HashSet<long> Uids = new HashSet<long>();
+
+		// uid -> collection config id (books are matched to the codex by this id's name)
+		public Dictionary<long, int> Cfg = new Dictionary<long, int>();
 	}
 
 	private readonly List<MapInfo> _maps = new List<MapInfo>();
 
 	private readonly HashSet<int> _sel = new HashSet<int>();
+
+	// Bundled no-path chests (102913/102915 from two accounts, 12-05). Terrain based, so everyone skips them from the start.
+	private readonly Dictionary<int, HashSet<long>> _bundledBlack = new Dictionary<int, HashSet<long>>();
+
+	private void LoadBundledBlack()
+	{
+		_bundledBlack.Clear();
+		if (_book)
+		{
+			return;
+		}
+		try
+		{
+			using Stream? stream = typeof(Chest).Assembly.GetManifestResourceStream("chest_black_default.txt");
+			if (stream == null)
+			{
+				return;
+			}
+			using StreamReader reader = new StreamReader(stream, Encoding.UTF8);
+			string? line;
+			while ((line = reader.ReadLine()) != null)
+			{
+				// "<map> <uid>"
+				string[] p = line.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+				if (p.Length == 2 && int.TryParse(p[0], out var m) && long.TryParse(p[1], out var uid))
+				{
+					if (!_bundledBlack.TryGetValue(m, out var set))
+					{
+						set = new HashSet<long>();
+						_bundledBlack[m] = set;
+					}
+					set.Add(uid);
+				}
+			}
+		}
+		catch
+		{
+		}
+	}
 
 	private readonly Dictionary<int, (int done, int black)> _cnt = new Dictionary<int, (int, int)>();
 
@@ -64,10 +106,11 @@ internal sealed partial class Chest
 
 	private void LoadMaps()
 	{
+		LoadBundledBlack();
 		_maps.Clear();
 		try
 		{
-			using Stream? stream = typeof(Chest).Assembly.GetManifestResourceStream("chest_maps.txt");
+			using Stream? stream = typeof(Chest).Assembly.GetManifestResourceStream(_book ? "book_maps.txt" : "chest_maps.txt");
 			if (stream == null)
 			{
 				return;
@@ -98,10 +141,16 @@ internal sealed partial class Chest
 				{
 					foreach (string row in line.Split(';', StringSplitOptions.RemoveEmptyEntries))
 					{
-						int c = row.IndexOf(',');
-						if (c > 0 && long.TryParse(row.Substring(0, c), out var uid))
+						string[] f = row.Split(',');
+						if (f.Length >= 2 && long.TryParse(f[0], out var uid))
 						{
-							cur.Uids.Add(uid);
+							int.TryParse(f[1], out var cfg);
+							cur.Cfg[uid] = cfg;
+							// event books stay in Cfg (codex sync) but not in the map list counts
+							if (!(_book && IsEventBook(cfg)))
+							{
+								cur.Uids.Add(uid);
+							}
 						}
 					}
 				}
@@ -151,18 +200,43 @@ internal sealed partial class Chest
 			if (cid != "" && cid != "0" && !cid.StartsWith("err"))
 			{
 				_charId = cid;
+				EnsureStatsChar();
 			}
 		}
+		BookSync();
 		_cnt.Clear();
 		foreach (MapInfo m in _maps)
 		{
-			HashSet<long> done = ReadIds("chest_done_" + _charId + "_" + m.Id + ".txt");
-			HashSet<long> black = ReadIds("chest_black_" + m.Id + ".txt");
+			HashSet<long> done = ReadIds(Pfx + "_done_" + _charId + "_" + m.Id + ".txt");
+			HashSet<long> black = ReadIds(Pfx + "_black_" + m.Id + ".txt");
+			if (_bundledBlack.TryGetValue(m.Id, out var bundled))
+			{
+				black.UnionWith(bundled);
+			}
 			done.IntersectWith(m.Uids);
 			black.IntersectWith(m.Uids);
 			black.ExceptWith(done);
 			_cnt[m.Id] = (done.Count, black.Count);
 		}
+	}
+
+	// Fresh count of chests not yet opened and not no-path (-1 if the map or the character is unknown).
+	private int MapLeft(int id)
+	{
+		_cntAt = 0L;
+		RefreshCounts();
+		if (_charId == "0")
+		{
+			return -1;
+		}
+		foreach (MapInfo m in _maps)
+		{
+			if (m.Id == id && _cnt.TryGetValue(id, out var c))
+			{
+				return Math.Max(0, m.Uids.Count - c.done - c.black);
+			}
+		}
+		return -1;
 	}
 
 	private string MapLine(MapInfo m)
@@ -172,6 +246,35 @@ internal sealed partial class Chest
 		int left = Math.Max(0, m.Uids.Count - c.done - c.black);
 		string mark = (_tourOn && m.Id == _tourMap) ? "▶ " : "";
 		return mark + F("{0}  열기 성공 {1} · 남은 {2} · 길안내 불가 {3} / 전체 {4}", m.Name, c.done, left, c.black, m.Uids.Count);
+	}
+
+	// Bundled map names are Korean: replace them with SceneTableMgr names in the current game language.
+	private void LocalizeMapNames()
+	{
+		try
+		{
+			if (!_s.Lua.Ready || _maps.Count == 0)
+			{
+				return;
+			}
+			string ids = string.Join(",", _maps.ConvertAll((MapInfo m) => m.Id.ToString(CultureInfo.InvariantCulture)));
+			_s.Lua.DoString("rawset(_G,'__ch_mapnames','') pcall(function() local o = {} for _, id in ipairs({" + ids + "}) do local n = '' pcall(function() n = tostring(Z.TableMgr.GetTable('SceneTableMgr').GetRow(id, true).Name) end) if n ~= '' and n ~= 'nil' then o[#o+1] = id .. '=' .. n:gsub('[;=%c]', ' ') end end rawset(_G,'__ch_mapnames', table.concat(o, ';')) end)");
+			foreach (string kv in (_s.Lua.ReadGlobalString("__ch_mapnames") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries))
+			{
+				int eq = kv.IndexOf('=');
+				if (eq > 0 && int.TryParse(kv.Substring(0, eq), out var id))
+				{
+					MapInfo? m = _maps.Find((MapInfo x) => x.Id == id);
+					if (m != null)
+					{
+						m.Name = kv.Substring(eq + 1).Trim();
+					}
+				}
+			}
+		}
+		catch
+		{
+		}
 	}
 
 	private string MapName(int id)
@@ -188,6 +291,11 @@ internal sealed partial class Chest
 
 	private void AskTour()
 	{
+		if (OtherBusy)
+		{
+			_stopReason = L("다른 수집 창(상자/책)이 돌고 있어요. 그쪽을 멈춘 뒤 시작하세요");
+			return;
+		}
 		if (_state == "" && _sel.Count > 0)
 		{
 			_tourPending = true;
@@ -229,6 +337,12 @@ internal sealed partial class Chest
 		{
 			int m = _tourMaps[_tourIdx];
 			_tourMap = m;
+			// Skip maps with nothing left (opened + no-path) instead of teleporting there for nothing
+			if (MapLeft(m) == 0)
+			{
+				Event(F("[맵 {0}/{1}] {2}: 남은 상자 없음 → 건너뜀", _tourIdx + 1, _tourMaps.Count, MapName(m)));
+				continue;
+			}
 			if (CurScene() == m)
 			{
 				_state = "tourwait";
@@ -336,9 +450,8 @@ internal sealed partial class Chest
 				new TextElement(() => MapLine(m), null, Emphasis: false, 450f)
 			}, 8f, RowJustify.Left));
 		}
-		list.Add(new RowElement(new HudElement[3]
+		list.Add(new RowElement(new HudElement[2]
 		{
-			new ButtonElement(() => F("선택한 맵 돌기 ({0}개)", _sel.Count), AskTour, () => _state == "" && _sel.Count > 0, null, null, 170f),
 			new ButtonElement(() => L("모두 선택"), delegate
 			{
 				if (!Running)

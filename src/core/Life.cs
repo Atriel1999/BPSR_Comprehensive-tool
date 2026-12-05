@@ -120,10 +120,36 @@ internal sealed class Life : IDisposable
 		BuildDetail();
 	}
 
+	private string _probe = "";
+
+	// Scene 9 name in the current game language; changes when the player switches language.
+	private string LangProbe()
+	{
+		try
+		{
+			_s.Lua.DoString("rawset(_G,'__lf_probe','') pcall(function() rawset(_G,'__lf_probe', tostring(Z.TableMgr.GetTable('SceneTableMgr').GetRow(9, true).Name)) end)");
+			return _s.Lua.ReadGlobalString("__lf_probe") ?? "";
+		}
+		catch
+		{
+			return "";
+		}
+	}
+
 	public void Open()
 	{
 		try
 		{
+			// Item and profession names come from game tables: recompute (no server request, rate is kept) after a language change.
+			if (_s.Lua.Ready)
+			{
+				string probe = LangProbe();
+				if (_rows.Count > 0 && _probe != "" && probe != _probe && _rate > 0)
+				{
+					ReadAndCompute();
+				}
+				_probe = probe;
+			}
 			_main?.SetVisible(visible: true);
 			_main?.BringToFront();
 		}
@@ -136,13 +162,14 @@ internal sealed class Life : IDisposable
 	{
 		if (_rows.Count <= 0)
 		{
+			// Half-width hub card: keep it short
 			if (_rate <= 0)
 			{
-				return L("계산 전 · [시세 읽기]를 눌러 주세요");
+				return L("계산 전");
 			}
-			return Fmt("배율 {0} ({1}) · 계산 전", _rate, _rateDate);
+			return Fmt("배율 {0} · 계산 전", _rate);
 		}
-		return Fmt("배율 {0} · 1위 {1} ({2}/400)", _rate, (_top.Count > 0) ? _rows[0].Name : "", N0(_rows[0].Net));
+		return Fmt("1위 {0}/400", N0(_rows[0].Net));
 	}
 
 	public void Dispose()
@@ -207,7 +234,7 @@ internal sealed class Life : IDisposable
 		}
 		catch (Exception ex)
 		{
-			_status = "오류: " + (ex.InnerException?.Message ?? ex.Message);
+			_status = L("오류: ") + (ex.InnerException?.Message ?? ex.Message);
 		}
 	}
 

@@ -14,7 +14,8 @@
   <ItemGroup>
     <Compile Include="..\shared\*.cs" />
     <None Remove="*.png;*.json;*.txt" />
-    <EmbeddedResource Include="*.png;Lang.*.json;chest_maps.txt" LogicalName="%(Filename)%(Extension)" />
+    <!-- WithCulture=false: otherwise Lang.en/ja.json become satellite assemblies and translations never load -->
+    <EmbeddedResource Include="*.png;Lang.*.json;*.txt" LogicalName="%(Filename)%(Extension)" WithCulture="false" />
   </ItemGroup>
   <ItemGroup>
     <Reference Include="Stellar.Abstractions"><HintPath>$(GameDir)\BepInEx\plugins\Stellar.Framework\Stellar.Abstractions.dll</HintPath></Reference>

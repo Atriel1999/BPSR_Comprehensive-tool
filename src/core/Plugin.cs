@@ -141,7 +141,7 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 
 	private static readonly ColorRgba StatusOn = new ColorRgba(19f / 51f, 0.827451f, 47f / 85f);
 
-	private const string Version = "3.6.0";
+	private const string Version = "3.7.0";
 
 	private const string Title = "극한 엘리트타겟";
 
@@ -193,7 +193,13 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 
 	private Chest? _chest;
 
+	private Chest? _bookc;
+
 	private BossHunt? _boss;
+
+	private PhotoSpot? _photo;
+
+	private Garden? _garden;
 
 	private bool _uiBuilt;
 
@@ -432,7 +438,7 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 
 	private static string CoreDir => (AppDomain.CurrentDomain.GetData("stellar.toolkit.dir") as string) ?? "";
 
-	private static string CoreInfo => (AppDomain.CurrentDomain.GetData("stellar.toolkit.core") as string) ?? "3.6.0";
+	private static string CoreInfo => (AppDomain.CurrentDomain.GetData("stellar.toolkit.core") as string) ?? "3.7.0";
 
 	private void ApplyWait()
 	{
@@ -789,6 +795,39 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 		};
 	}
 
+	// Half-width hub card (two in one row). Bubbles only take their content width and never stretch in a row
+	// (WindowBuilder: Bubble flexibleWidth 0, rows do not force-expand), so a fixed-width spacer under the content sets the width.
+	private HudElement HubCardHalf(string icon, Func<string> title, Func<string> status, Func<bool> on, Action open)
+	{
+		return new BubbleElement(new SelectableElement(new ColumnElement(new HudElement[2]
+		{
+			new RowElement(new HudElement[3]
+			{
+				IconBox(icon, 40f),
+				new ColumnElement(new HudElement[2]
+				{
+					new TextElement(title, () => MenuText(), Emphasis: true, 0f, TextAlign.Left, Shadow: false, 0, 1, NoWrap: true),
+					new TextElement(status, () => on() ? StatusOn : MenuMuted(), Emphasis: false, 0f, TextAlign.Left, Shadow: false, 0, 1, NoWrap: true)
+				}, 2f),
+				new SpacerElement(2f, 48f)
+			}, 10f, RowJustify.Left),
+			new SpacerElement(HubHalfW, 0f)
+		}, 0.01f), delegate
+		{
+			open();
+		}))
+		{
+			FillColorFn = () => CardColor(),
+			PaddingX = 0f,
+			PaddingY = 0f
+		};
+	}
+
+	// ColumnElement gap 0 means the default 12px (WindowBuilder.BuildColumn), so 0.01 keeps the card height.
+	// Hub content is 440 - 2*12 = 416 wide; a Selectable adds 6+6 px, so (192 + 12) * 2 + 8 gap = 416 exactly.
+	// Wider than that pushes the whole content past the window's right edge.
+	private const float HubHalfW = 192f;
+
 	private void BuildHub()
 	{
 		ColumnElement columnElement = new ColumnElement(new HudElement[6]
@@ -801,22 +840,44 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 			{
 				Show(_fieldWindow);
 			}),
-			HubCard("icon_life.png", () => L("생활 수익"), () => _life?.CardStatus() ?? "", () => false, delegate
-			{
-				_life?.Open();
-			}),
-			HubCard("icon_guild.png", () => L("길드 납품"), () => _guild?.CardStatus() ?? "", () => false, delegate
-			{
-				_guild?.Open();
-			}),
-			HubCard("icon_chest.png", () => L("상자 수집"), () => _chest?.CardStatus() ?? "", () => false, delegate
-			{
-				_chest?.Open();
-			}),
 			HubCard("icon_boss.png", () => L("보스 사냥"), () => _boss?.CardStatus() ?? "", () => _boss?.Running ?? false, delegate
 			{
 				_boss?.Open();
-			})
+			}),
+			// Half cards (user layout 12-06): guild|garden, life|photo, chest|book. Status text must fit ~130 px.
+			new RowElement(new HudElement[2]
+			{
+				HubCardHalf("icon_guild.png", () => L("길드 납품"), () => _guild?.CardStatus() ?? "", () => false, delegate
+				{
+					_guild?.Open();
+				}),
+				HubCardHalf("icon_garden.png", () => L("가든 납품"), () => _garden?.CardStatus() ?? "", () => _garden?.Running ?? false, delegate
+				{
+					_garden?.Open();
+				})
+			}, 8f, RowJustify.Left),
+			new RowElement(new HudElement[2]
+			{
+				HubCardHalf("icon_life.png", () => L("생활 수익"), () => _life?.CardStatus() ?? "", () => false, delegate
+				{
+					_life?.Open();
+				}),
+				HubCardHalf("icon_photo.png", () => L("사진 명소"), () => _photo?.CardStatus() ?? "", () => _photo?.Running ?? false, delegate
+				{
+					_photo?.Open();
+				})
+			}, 8f, RowJustify.Left),
+			new RowElement(new HudElement[2]
+			{
+				HubCardHalf("icon_chest.png", () => L("상자 수집"), () => _chest?.CardStatus() ?? "", () => false, delegate
+				{
+					_chest?.Open();
+				}),
+				HubCardHalf("icon_book.png", () => L("책 수집"), () => _bookc?.CardStatus() ?? "", () => false, delegate
+				{
+					_bookc?.Open();
+				})
+			}, 8f, RowJustify.Left)
 		}, 8f);
 		HudElement root = new ColumnElement(new HudElement[4]
 		{
@@ -1000,7 +1061,7 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 		_s = services;
 		_api = new GameApi(services);
 		_s.Framework.Update += OnUpdate;
-		_s.Log.Info("[EliteTarget] v3.6.0 loaded");
+		_s.Log.Info("[EliteTarget] v3.7.0 loaded");
 	}
 
 	public void Dispose()
@@ -1029,6 +1090,9 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 		try
 		{
 			_chest?.Dispose();
+			_bookc?.Dispose();
+			_photo?.Dispose();
+			_garden?.Dispose();
 		}
 		catch
 		{
@@ -1122,6 +1186,16 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 				{
 				}
 			}
+			if (_uiBuilt && _photo != null)
+			{
+				try
+				{
+					_photo.Motion(tickCount);
+				}
+				catch
+				{
+				}
+			}
 			if (tickCount < _nextTick)
 			{
 				return;
@@ -1160,12 +1234,39 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 				}
 				try
 				{
+					_bookc = new Chest(_s, L, () => (_api.TryMyModelPos(out var x, out var y, out var z), x, y, z), book: true);
+					_bookc.Init();
+				}
+				catch (Exception ex4)
+				{
+					_s.Log.Warning("[종합툴] 책 수집 창 실패: " + ex4.Message);
+				}
+				try
+				{
 					_boss = new BossHunt(_s, L, _api);
 					_boss.Init();
 				}
 				catch (Exception exB)
 				{
 					_s.Log.Warning("[종합툴] 보스 사냥 창 실패: " + exB.Message);
+				}
+				try
+				{
+					_photo = new PhotoSpot(_s, L, () => (_api.TryMyModelPos(out var x, out var y, out var z), x, y, z));
+					_photo.Init();
+				}
+				catch (Exception exP)
+				{
+					_s.Log.Warning("[종합툴] 사진 명소 창 실패: " + exP.Message);
+				}
+				try
+				{
+					_garden = new Garden(_s, L);
+					_garden.Init();
+				}
+				catch (Exception exG)
+				{
+					_s.Log.Warning("[종합툴] 가든 납품 창 실패: " + exG.Message);
 				}
 				BuildUi();
 				RegisterHotkeys();
@@ -1223,7 +1324,28 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 			}
 			try
 			{
+				_bookc?.Tick();
+			}
+			catch
+			{
+			}
+			try
+			{
 				_boss?.Tick();
+			}
+			catch
+			{
+			}
+			try
+			{
+				_photo?.Tick();
+			}
+			catch
+			{
+			}
+			try
+			{
+				_garden?.Tick();
 			}
 			catch
 			{
@@ -2566,7 +2688,7 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 	{
 		HttpClient httpClient = new HttpClient();
 		httpClient.Timeout = TimeSpan.FromSeconds(30.0);
-		httpClient.DefaultRequestHeaders.UserAgent.ParseAdd("BPSR-Toolkit/3.6.0");
+		httpClient.DefaultRequestHeaders.UserAgent.ParseAdd("BPSR-Toolkit/3.7.0");
 		return httpClient;
 	}
 
@@ -2590,10 +2712,10 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 		{
 			byte[] lv = _s.Data.Read("last_version.txt");
 			string last = (lv != null) ? Encoding.UTF8.GetString(lv).Trim() : "";
-			_updApplied = last.Length > 0 && CoreSig.Compare("3.6.0", last) > 0;
-			if (last != "3.6.0")
+			_updApplied = last.Length > 0 && CoreSig.Compare("3.7.0", last) > 0;
+			if (last != "3.7.0")
 			{
-				_s.Data.Write("last_version.txt", Encoding.UTF8.GetBytes("3.6.0"));
+				_s.Data.Write("last_version.txt", Encoding.UTF8.GetBytes("3.7.0"));
 			}
 		}
 		catch
@@ -2605,10 +2727,10 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 		}
 		if (CoreDir.Length == 0)
 		{
-			_updText = "v3.6.0";
+			_updText = "v3.7.0";
 			return;
 		}
-		_updText = _updApplied ? F("v{0} 업데이트 적용됨 · 새 버전 확인 중…", "3.6.0") : F("v{0} · 업데이트 확인 중…", "3.6.0");
+		_updText = _updApplied ? F("v{0} 업데이트 적용됨 · 새 버전 확인 중…", "3.7.0") : F("v{0} · 업데이트 확인 중…", "3.7.0");
 		Task.Run(async delegate
 		{
 			_ = 1;
@@ -2618,7 +2740,7 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 				HttpResponseMessage httpResponseMessage = await h.GetAsync("https://api.github.com/repos/Atriel1999/bpsr_comprehensive-tool/releases/latest");
 				if (!httpResponseMessage.IsSuccessStatusCode)
 				{
-					_updText = F("v{0} · 업데이트 확인 실패 ({1})", "3.6.0", (int)httpResponseMessage.StatusCode);
+					_updText = F("v{0} · 업데이트 확인 실패 ({1})", "3.7.0", (int)httpResponseMessage.StatusCode);
 					return;
 				}
 				string json = await httpResponseMessage.Content.ReadAsStringAsync();
@@ -2629,12 +2751,12 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 				string text4 = (MiniJson.Str(json, "body") ?? "").Replace("\r", "");
 				if (text.Length == 0 || text2.Length == 0 || text3.Length == 0)
 				{
-					_updText = _updApplied ? F("v{0} 업데이트 적용됨 · 최신", "3.6.0") : F("v{0} · 최신", "3.6.0");
+					_updText = _updApplied ? F("v{0} 업데이트 적용됨 · 최신", "3.7.0") : F("v{0} · 최신", "3.7.0");
 					return;
 				}
-				if (CoreSig.Compare(text, "3.6.0") <= 0)
+				if (CoreSig.Compare(text, "3.7.0") <= 0)
 				{
-					_updText = _updApplied ? F("v{0} 업데이트 적용됨 · 최신", "3.6.0") : F("v{0} · 최신", "3.6.0");
+					_updText = _updApplied ? F("v{0} 업데이트 적용됨 · 최신", "3.7.0") : F("v{0} · 최신", "3.7.0");
 					return;
 				}
 				_updVer = text;
@@ -2644,12 +2766,12 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 					select x.Trim().TrimStart('-', '*', ' ') into x
 					where x.Length > 0
 					select x).Take(3));
-				_updText = F("새 버전 v{0} 있음 (지금 v{1}) · 업데이트를 누르세요", text, "3.6.0");
+				_updText = F("새 버전 v{0} 있음 (지금 v{1}) · 업데이트를 누르세요", text, "3.7.0");
 				_updState = 1;
 			}
 			catch (Exception ex)
 			{
-				_updText = F("v{0} · 업데이트 확인 실패", "3.6.0");
+				_updText = F("v{0} · 업데이트 확인 실패", "3.7.0");
 				try
 				{
 					_s.Log.Warning("[종합툴] update check: " + ex.Message);
