@@ -5,6 +5,6 @@ using System.Runtime.Versioning;
 
 [assembly: AssemblyTitle("Stellar.Toolkit.Core")]
 [assembly: AssemblyProduct("Stellar.Toolkit.Core")]
-[assembly: AssemblyFileVersion("3.7.0.0")]
-[assembly: AssemblyInformationalVersion("3.7.0")]
-[assembly: AssemblyVersion("3.7.0.0")]
+[assembly: AssemblyFileVersion("3.8.0")]
+[assembly: AssemblyInformationalVersion("3.8.0")]
+[assembly: AssemblyVersion("3.8.0")]
