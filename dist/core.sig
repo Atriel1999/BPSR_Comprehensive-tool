@@ -1,4 +1,4 @@
 BPSR-TOOLKIT-CORE
 3.8.0
-301153ac4ebe7a0864e69e1f13b4e972f4e6f5770fb0b373f901e50db560c2f8
-deHhIyz23zeQaGsyJubkxChSL85wnd1kg/jPcQe+MYLY+y/Oq+qGt/FKAYzNj80+NAaHveO9nBxf5ahf2c0sHg==
+4bd5c932b3d1dfde748586c8abfab4fbf54832bd871ab6ce2e0daf6cabdc5b09
+rfFKTZa+Zq4rSkdrrbZfamg+lzItu9BkHD9yQu1b6x1EJT1SB6/szG3C5pOCfDQqO9LxxqlG3qTGEht3OWPgBw==

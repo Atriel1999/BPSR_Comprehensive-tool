@@ -187,7 +187,7 @@ end)
 
 	private List<Member> _members = new List<Member>();
 
-	// true while the party has 5 or more members (raid): tracking is off
+	// true while the party has 6 or more members, me included (raid): tracking is off
 	private bool _raid;
 
 	// own record of what was seen and done, written to ally_imagine_log.txt every 2 s, so a missed cooldown can be traced without a test
@@ -647,12 +647,12 @@ end)
 		catch
 		{
 		}
-		// raids of 5 or more: ally imagine tracking is off (user 12-09), no rings, no buff reads, no sharing
-		bool raid = list.Count > 4;
+		// 6 or more members, me included (a full party of 5 stays on): ally imagine tracking is off (user 12-09), no rings, no buff reads, no sharing
+		bool raid = list.Count > 5;
 		if (raid != _raid)
 		{
 			_raid = raid;
-			_s.Log.Info("[종합툴] 아군 이매진: " + (raid ? ("5인 이상 레이드(" + list.Count.ToString(CultureInfo.InvariantCulture) + "명) → 끔") : "다시 켬"));
+			_s.Log.Info("[종합툴] 아군 이매진: " + (raid ? ("6인 이상 레이드(" + list.Count.ToString(CultureInfo.InvariantCulture) + "명) → 끔") : "다시 켬"));
 		}
 		if (raid)
 		{
