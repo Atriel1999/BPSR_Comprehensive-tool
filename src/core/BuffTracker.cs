@@ -31,7 +31,7 @@ internal sealed class BuffTracker : IDisposable
 
 		public bool Hide { get; set; }
 
-		/// <summary>"ring" (empties with the time), "ring-reverse" (fills) or "none".</summary>
+		/// <summary>"ring" (empties with the time), "ring-reverse" (fills), "bar" (icon and a bar that shrinks right to left) or "none".</summary>
 		public string Gauge { get; set; } = "ring";
 
 		public string Color { get; set; } = "#4FC3F7";
@@ -184,7 +184,7 @@ rawset(_G, '__bt_spec', function(id)
 end)
 ";
 
-	private static readonly string[] Gauges = new string[3] { "ring", "ring-reverse", "none" };
+	private static readonly string[] Gauges = new string[4] { "ring", "ring-reverse", "bar", "none" };
 
 	private static readonly string[] ColorHex = new string[6] { "#4FC3F7", "#66BB6A", "#FFB74D", "#EF5350", "#BA68C8", "#FFFFFF" };
 
@@ -785,7 +785,7 @@ end)
 		}
 		if (m != null && m.Design.Length > 0)
 		{
-			return "(" + (BuffNamesKo.Of(m.Design) ?? m.Design) + ")";
+			return "(" + (BuffNamesKo.Of(m.Design, L) ?? m.Design) + ")";
 		}
 		return Fmt("버프 {0}", uid);
 	}
@@ -845,9 +845,9 @@ end)
 		foreach ((int id, string name, string design) r in _index)
 		{
 			string psy = _psy.TryGetValue(r.id, out var p) ? p.name : "";
-			if (Has(r.name) || Has(psy) || Has(r.design) || Has(BuffNamesKo.Of(r.design) ?? "") || r.id.ToString(CultureInfo.InvariantCulture).StartsWith(q, StringComparison.Ordinal))
+			if (Has(r.name) || Has(psy) || Has(r.design) || Has(BuffNamesKo.Of(r.design) ?? "") || Has(BuffNamesKo.Of(r.design, L) ?? "") || r.id.ToString(CultureInfo.InvariantCulture).StartsWith(q, StringComparison.Ordinal))
 			{
-				string shown = r.name.Length > 0 ? r.name : psy.Length > 0 ? psy : "(" + (BuffNamesKo.Of(r.design) ?? r.design) + ")";
+				string shown = r.name.Length > 0 ? r.name : psy.Length > 0 ? psy : "(" + (BuffNamesKo.Of(r.design, L) ?? r.design) + ")";
 				_found.Add((r.id, shown, r.design));
 				if (_found.Count >= PoolRows)
 				{
@@ -1113,7 +1113,7 @@ end)
 			Bold = true
 		};
 		HudElement face = new ConditionalElement(() => view().Tex?.T != null, tex, label, Fill: true);
-		HudElement root = new LayerStackElement(new SpacerElement(size, size), new StackLayer(face)
+		HudElement ring = new LayerStackElement(new SpacerElement(size, size), new StackLayer(face)
 		{
 			Rect = new LayerRect
 			{
@@ -1130,7 +1130,7 @@ end)
 			}
 		})
 		{
-			Visible = () => view().Gauge != "none",
+			Visible = () => view().Gauge != "none" && view().Gauge != "bar",
 			Rect = new LayerRect
 			{
 				Left = 0f,
@@ -1144,7 +1144,7 @@ end)
 			Tint = () => view().InnerColor
 		})
 		{
-			Visible = () => view().Gauge != "none" && view().Present,
+			Visible = () => view().Gauge != "none" && view().Gauge != "bar" && view().Present,
 			Rect = new LayerRect
 			{
 				Left = 0f,
@@ -1185,6 +1185,49 @@ end)
 				Height = size * 0.36f
 			}
 		});
+		// bar gauge (user 12-09): square icon, then a bar whose fill shrinks from the right end to the left as the time runs out
+		HudElement squareTex = new GameTextureElement(() => view().Tex?.T, size, size, () => view().Tex?.Uv ?? new UvRect(0f, 0f, 1f, 1f))
+		{
+			CornerRadius = Math.Max(2, size / 8),
+			Fill = true
+		};
+		HudElement squareLabel = new TextElement(() => view().Label, () => new ColorRgba(1f, 1f, 1f, 1f), Emphasis: true, size, TextAlign.Center, Shadow: true, Math.Max(9, size / 3), 1, NoWrap: true)
+		{
+			Bold = true
+		};
+		HudElement barIcon = new LayerStackElement(new SpacerElement(size, size), new StackLayer(new ConditionalElement(() => view().Tex?.T != null, squareTex, squareLabel, Fill: true))
+		{
+			Rect = new LayerRect
+			{
+				Left = 0f,
+				Top = 0f,
+				Width = size,
+				Height = size
+			}
+		}, new StackLayer(new TextElement(() => view().StackText, () => new ColorRgba(1f, 0.92f, 0.45f, Pct("stacks_opacity", 100) / 100f), Emphasis: true, size * 0.6f, TextAlign.Right, Shadow: true, Math.Max(9, (int)(size * 0.26f)), 1, NoWrap: true)
+		{
+			Bold = true
+		})
+		{
+			Rect = new LayerRect
+			{
+				Right = 0f,
+				Bottom = 0f,
+				Width = size * 0.6f,
+				Height = size * 0.36f
+			}
+		});
+		Item? first = item();
+		HudElement bar = new BarElement(() => view().Present ? view().Bar : 0f, Rgb((first != null) ? ColorOf(first, first.TimeUid) : "#4FC3F7"), () => view().BarText)
+		{
+			Width = size * 4f,
+			Height = Math.Max(12f, size * 0.5f),
+			LabelInside = true,
+			LabelFontSize = Math.Max(10, (int)(size * 0.28f)),
+			FillColorFn = () => view().InnerColor
+		};
+		HudElement barRoot = new RowElement(new HudElement[2] { barIcon, bar }, 4f);
+		HudElement root = new ConditionalElement(() => view().Gauge == "bar", barRoot, ring);
 		return _s.Windows.Register(new WindowRegistration(new WindowSpec(WinId(key), NameOf(uid), rect, WindowCategory.HUD, WindowPanelStyle.Borderless)
 		{
 			StartVisible = true,
@@ -1227,6 +1270,11 @@ end)
 		public bool OuterOn;
 
 		public string Gauge = "ring";
+
+		// bar gauge: time left as 0..1 and the text inside the bar (name, seconds)
+		public float Bar;
+
+		public string BarText = "";
 
 		public ColorRgba InnerColor;
 
@@ -1292,6 +1340,10 @@ end)
 			OuterColor = Rgb(ColorOf(it, it.ResetUid)),
 			HasOuter = it.ResetUid > 0
 		};
+		if (v.Gauge == "bar")
+		{
+			v.BarText = NameOf(it.Uid);
+		}
 		bool present = own != null || (it.TimeUid > 0 && time != null) || reset != null;
 		v.Present = present && time != null && time.Total > 0;
 		v.Alpha = (present ? Pct("present_opacity", 100) : Pct("absent_opacity", 40)) / 100f;
@@ -1304,6 +1356,7 @@ end)
 			long left = Math.Max(0L, time.EndsAt - now);
 			float frac = Math.Clamp(left / (float)time.Total, 0f, 1f);
 			v.Inner = (v.Gauge == "ring-reverse") ? (1f - frac) : frac;
+			v.Bar = frac;
 			if (it.Time)
 			{
 				float sec = left / 1000f;
@@ -1338,6 +1391,10 @@ end)
 		if (it.Stacks && stacks > 1)
 		{
 			v.StackText = stacks.ToString(CultureInfo.InvariantCulture);
+		}
+		if (v.Gauge == "bar" && v.TimeText.Length > 0)
+		{
+			v.BarText = v.BarText + "  " + v.TimeText;
 		}
 		return v;
 	}
@@ -1618,7 +1675,7 @@ end)
 			new ButtonElement(delegate
 			{
 				string g = it()?.Gauge ?? "ring";
-				return (g == "ring-reverse") ? L("링: 차오름") : ((g == "none") ? L("링: 없음") : L("링: 줄어듦"));
+				return (g == "ring-reverse") ? L("링: 차오름") : ((g == "none") ? L("링: 없음") : ((g == "bar") ? L("막대") : L("링: 줄어듦")));
 			}, delegate
 			{
 				Item? x = it();

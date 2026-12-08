@@ -81,7 +81,7 @@ internal static class BuffNamesKo
 		["被救起来无敌"] = "부활 후 무적",
 		["喝药通用动作"] = "물약 사용",
 		["英雄本通用团灭恢复血量清理CD"] = "전멸 후 체력 회복·쿨 초기화",
-		["风龙暴击伤害"] = "바람 용 치명타 대미지",
+		["风龙暴击伤害"] = "이그레우스 치명타 대미지",
 		["光翼展开"] = "빛의 날개 전개",
 		["塔塔一刀流"] = "타타 1도류",
 		["塔塔二刀流"] = "타타 2도류",
@@ -158,19 +158,61 @@ internal static class BuffNamesKo
 		["刀数判定"] = "타수 판정",
 		["————叠层"] = "중첩",
 		["————属性buff"] = "능력치 버프",
-		["————效果buff"] = "효과 버프"
+		["————效果buff"] = "효과 버프",
+		// raid batch (12-09, 9 raids): class and imagine buffs only, monster mechanics left out (user). Glossary: 治疗链接 치료 연쇄,
+		// 石域 바위의 영역, 鼓舞 고무, 自然护盾 자연 실드, 复苏 소생, 共生之息 공생의 기운, 幻影狼袭 환영 늑대 습격, 魔狼撕咬 늑대 마수의 물어뜯기,
+		// 灵箭 신비한 화살, 爆破箭矢 폭파의 화살, 冰霜冲击 프로스트 쇼크, 剧毒蜂巢 맹독 민의 둥지, 炎角 화염뿔, 飓风哥布林王 태풍 고블린 왕,
+		// 山贼首领 산적 대장, 鱼人战士 리자드맨 전사, 荆棘 가시, 龙卷 토네이도
+		["治疗链子BUFF"] = "치료 연쇄 (보조 버프)",
+		["特殊攻击治疗"] = "특수 공격 치료",
+		["石域--友方防御力"] = "바위의 영역 아군 방어력",
+		["石域--降低攻速"] = "바위의 영역 공격 속도 감소",
+		["鼓舞专家_加属性"] = "고무 전문가 능력치 증가",
+		["溢出治疗"] = "초과 치료",
+		["溢出CD"] = "초과 치료 쿨",
+		["自然护盾_子BUFF_目标身上cd"] = "자연 실드 대상 쿨",
+		["复苏光环监控BUFF"] = "소생 오라 감시",
+		["复苏光环cd"] = "소생 오라 쿨",
+		["共生之息-最大生命值提升"] = "공생의 기운 최대 HP 증가",
+		["蓝花花护盾"] = "파란 꽃 보호막",
+		["定时落种种"] = "시한 씨앗",
+		["荆棘"] = "가시",
+		["镰刀精进标记buff"] = "낫 숙련 표식",
+		["幻影狼袭-子BUFF"] = "환영 늑대 습격 (보조 버프)",
+		["魔狼撕咬_生命流失"] = "늑대 마수의 물어뜯기 생명력 유실",
+		["魔狼撕咬-子BUFF2"] = "늑대 마수의 물어뜯기 (보조 버프 2)",
+		["灵箭追踪-子BUFF"] = "신비한 화살 추적 (보조 버프)",
+		["生命流失-子BUFF2"] = "생명력 유실 (보조 버프 2)",
+		["爆破箭矢-子BUFF"] = "폭파의 화살 (보조 버프)",
+		["冰霜冲击-子BUFF"] = "프로스트 쇼크 (보조 버프)",
+		["炼狱火车效果"] = "연옥 열차 효과",
+		["炼狱火车触发计次"] = "연옥 열차 발동 횟수",
+		["剧毒蜂巢-易伤自身生效"] = "맹독 민의 둥지 받는 피해 증가",
+		["剧毒蜂巢-爆炸AOE"] = "맹독 민의 둥지 폭발 광역",
+		["剧毒蜂巢-dot易伤"] = "맹독 민의 둥지 지속 피해·받는 피해 증가",
+		["炎角-主动触发"] = "화염뿔 발동",
+		["召唤大龙卷"] = "큰 토네이도 소환",
+		["风哥布林王-主动-触发"] = "태풍 고블린 왕 액티브 발동",
+		["风哥布林王-被动-触发"] = "태풍 고블린 왕 패시브 발동",
+		["山贼首领-被动-子buff dot"] = "산적 대장 패시브 지속 피해",
+		["鱼人战士-被动-触发"] = "리자드맨 전사 패시브 발동",
+		// 12-09 morning: 风龙 is the boss Igoreus (이그레우스, user); 3054412 belongs to 圣环 디바인 서클 (parent buff 3054410)
+		["奶最大生命百分比"] = "디바인 서클 최대 HP 비례 치료",
+		["风龙回血buff"] = "이그레우스 HP 회복"
 	};
 
-	/// <summary>Korean name for a developer name, or null when there is none.</summary>
-	public static string? Of(string design)
+	/// <summary>Name for a developer name, or null when there is none. tr turns the Korean words into the UI language
+	/// (Lang.en/ja.json keys are the Korean names, 12-09); null keeps Korean.</summary>
+	public static string? Of(string design, System.Func<string, string>? tr = null)
 	{
 		if (string.IsNullOrEmpty(design))
 		{
 			return null;
 		}
+		System.Func<string, string> T = tr ?? ((string x) => x);
 		if (Exact.TryGetValue(design.Trim(), out string? exact))
 		{
-			return exact;
+			return T(exact);
 		}
 		Match m = Grade.Match(design.Trim());
 		if (!m.Success || (m.Groups[1].Length == 0 && m.Groups[2].Length == 0))
@@ -178,19 +220,31 @@ internal static class BuffNamesKo
 			return null;
 		}
 		// short names the user asked for (12-08): class + 안정 written together ("프메안정 G2"); 稳态 alone and 通用稳态 are plain "안정"
-		// 通用 (common) is left out: the user wants plain "안정" for it (12-08)
-		string head = (m.Groups[1].Length > 0 && Prefix.TryGetValue(m.Groups[1].Value, out string? pre)) ? pre : "";
+		// 通用 (common) is left out: the user wants plain "안정" for it (12-08). Other languages put a space between the words.
+		bool ko = T("안정") == "안정";
+		string head = (m.Groups[1].Length > 0 && Prefix.TryGetValue(m.Groups[1].Value, out string? pre)) ? Cls(pre, T) : "";
 		if (m.Groups[2].Length > 0)
 		{
-			head += "안정";
+			head += ((ko || head.Length == 0) ? "" : " ") + T("안정");
 		}
-		string name = head + " G" + m.Groups[3].Value;
+		string name = (head + " G" + m.Groups[3].Value).Trim();
 		string tail = m.Groups[4].Value.Trim();
 		if (tail.Length > 0)
 		{
 			string key = tail.ToUpperInvariant();
-			name += " (" + (Suffix.TryGetValue(key, out string? ko) ? ko : tail) + ")";
+			name += " (" + (Suffix.TryGetValue(key, out string? sfx) ? T(sfx) : tail) + ")";
 		}
 		return name;
+	}
+
+	// "기타" is also the plain word "other" in the language files, so the class goes through its own key
+	private static string Cls(string pre, System.Func<string, string> T)
+	{
+		if (pre != "기타")
+		{
+			return T(pre);
+		}
+		string t = T("기타(직업)");
+		return (t == "기타(직업)") ? pre : t;
 	}
 }
