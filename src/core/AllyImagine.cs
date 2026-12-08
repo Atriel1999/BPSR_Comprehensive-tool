@@ -771,7 +771,7 @@ end)
 			string why = "";
 			if (speedUp)
 			{
-				long acc = (myAcc > 0) ? myAcc : ((_lastAcc > 0) ? _lastAcc : 5000);
+				long acc = (myAcc > 0) ? myAcc : ((_lastAcc > 0) ? _lastAcc : 10000);
 				sp = 1.0 + acc / 10000.0;
 				why = ((myAcc > 0) ? "내 가속 " : "내 마지막 가속 ") + (acc / 100.0).ToString("0.#", CultureInfo.InvariantCulture) + "% 적용";
 			}
