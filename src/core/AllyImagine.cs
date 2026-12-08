@@ -26,7 +26,7 @@ namespace Stellar.EliteTarget;
 /// resonance-logs tables, server sent 80 s for 120 s at 5). While a member has buff 2110034 (cooldown speed up, Tina or Wilda) it
 /// runs at 1 + my own attr 11960 / 10000: the buff is the same for everyone who gets it, others' 11960 reads 0, and the buff list
 /// shows who got it (dead = not given, died = gone) (user 12-08; Tina and Wilda both come from entity 1343552). Reset buffs
-/// 510072 (after 3.6 s), 900122, 999962 end all of that member's cooldowns. Read only, no server calls.
+/// 510072 (after 3.6 s), 900122, 999962 on any member end the whole party's cooldowns. Read only, no server calls.
 /// </summary>
 internal sealed class AllyImagine : IDisposable
 {
@@ -649,22 +649,36 @@ end)
 		ShareTick(now);
 		lock (_uses)
 		{
-			foreach (KeyValuePair<long, long> kv in _resetAt.ToList())
+			// a reset buff (wipe, dungeon start, boss-room entry) hits the whole party at once, but polling every 0.5 s can miss it on
+			// some members: one member seen is enough to clear everyone's cooldowns (user 12-09). Pending ones due within 2 s are the
+			// same event seen on other members and are dropped, so a use right after the reset is not wiped twice.
+			long first = 0;
+			foreach (KeyValuePair<long, long> kv in _resetAt)
 			{
-				if (now >= kv.Value)
+				if (now >= kv.Value && first == 0)
 				{
-					_resetAt.Remove(kv.Key);
-					int n = 0;
-					foreach (KeyValuePair<(long, int), Use> u in _uses)
-					{
-						if (u.Key.Item1 == kv.Key && u.Value.Left.Count > 0)
-						{
-							u.Value.Left.Clear();
-							n++;
-						}
-					}
-					Log(kv.Key, "초기화 적용: 쿨 " + n.ToString(CultureInfo.InvariantCulture) + "개 지움");
+					first = kv.Key;
 				}
+			}
+			if (first != 0)
+			{
+				foreach (KeyValuePair<long, long> kv in _resetAt.ToList())
+				{
+					if (kv.Value <= now + 2000)
+					{
+						_resetAt.Remove(kv.Key);
+					}
+				}
+				int n = 0;
+				foreach (KeyValuePair<(long, int), Use> u in _uses)
+				{
+					if (u.Value.Left.Count > 0)
+					{
+						u.Value.Left.Clear();
+						n++;
+					}
+				}
+				Log(first, "초기화 적용(파티 전원): 쿨 " + n.ToString(CultureInfo.InvariantCulture) + "개 지움");
 			}
 		}
 		FlushLog(now);

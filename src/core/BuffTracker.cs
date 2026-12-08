@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Reflection;
+using System.Text;
 using System.Text.Json;
 using Stellar.Abstractions.Domain;
 using Stellar.Abstractions.Domain.GameData;
@@ -524,6 +525,91 @@ end)
 		Observe("me", _me, now);
 		Observe("target", _tgt, now);
 		ResolveMeta();
+		CollectCn(now);
+	}
+
+	// ------------------------------------------------------------------ Chinese-only names seen in play (user 12-08)
+
+	private const string CnFile = "buff_cn_seen.txt";
+
+	// id -> (developer name, where seen, times seen, first seen)
+	private Dictionary<int, (string design, string src, int n, string first)>? _cn;
+
+	private readonly HashSet<(string, int)> _cnDone = new HashSet<(string, int)>();
+
+	private bool _cnDirty;
+
+	private long _nextCnSave;
+
+	/// <summary>
+	/// Buffs on me or my target that have no game name and no psychoscope name, so the tracker would show the Chinese developer name.
+	/// Each one goes to buff_cn_seen.txt once per session per side, kept across sessions, to pick which ones need Korean names.
+	/// </summary>
+	private void CollectCn(long now)
+	{
+		if (_cn == null)
+		{
+			_cn = new Dictionary<int, (string, string, int, string)>();
+			try
+			{
+				byte[]? b = _s.Data.Read(CnFile);
+				if (b != null)
+				{
+					foreach (string line in Encoding.UTF8.GetString(b).Split('\n'))
+					{
+						string[] f = line.TrimEnd('\r').Split('\t');
+						if (f.Length >= 5 && int.TryParse(f[0], out int id))
+						{
+							_cn[id] = (f[1], f[2], int.TryParse(f[3], out int n) ? n : 1, f[4]);
+						}
+					}
+				}
+			}
+			catch
+			{
+			}
+		}
+		foreach ((string src, int id) in _seen.Keys)
+		{
+			if (_cnDone.Contains((src, id)) || !_meta.TryGetValue(id, out Meta? m))
+			{
+				continue;
+			}
+			_cnDone.Add((src, id));
+			if (m.Name.Length > 0 || m.Design.Length == 0 || (_psy.TryGetValue(id, out var p) && p.name.Length > 0) || BuffNamesKo.Of(m.Design) != null)
+			{
+				continue;
+			}
+			string side = src == "me" ? "나" : "대상";
+			if (_cn.TryGetValue(id, out var e))
+			{
+				_cn[id] = (m.Design, e.src.Contains(side) ? e.src : e.src + "," + side, e.n + 1, e.first);
+			}
+			else
+			{
+				_cn[id] = (m.Design, side, 1, DateTime.Now.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture));
+			}
+			_cnDirty = true;
+		}
+		if (_cnDirty && now >= _nextCnSave)
+		{
+			_nextCnSave = now + 10000;
+			_cnDirty = false;
+			try
+			{
+				StringBuilder sb = new StringBuilder();
+				sb.Append("# 번호\t중국어 이름\t어디서\t본 횟수(접속마다 1번)\t처음 본 때\n");
+				foreach (KeyValuePair<int, (string design, string src, int n, string first)> kv in _cn.OrderByDescending((KeyValuePair<int, (string design, string src, int n, string first)> x) => x.Value.n).ThenBy((KeyValuePair<int, (string design, string src, int n, string first)> x) => x.Key))
+				{
+					sb.Append(kv.Key.ToString(CultureInfo.InvariantCulture)).Append('\t').Append(kv.Value.design.Replace('\t', ' ').Replace('\n', ' '))
+						.Append('\t').Append(kv.Value.src).Append('\t').Append(kv.Value.n.ToString(CultureInfo.InvariantCulture)).Append('\t').Append(kv.Value.first).Append('\n');
+				}
+				_s.Data.Write(CnFile, Encoding.UTF8.GetBytes(sb.ToString()));
+			}
+			catch
+			{
+			}
+		}
 	}
 
 	private static long ParseL(string s)
