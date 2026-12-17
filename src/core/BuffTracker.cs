@@ -46,6 +46,9 @@ internal sealed class BuffTracker : IDisposable
 		public string ImgMode { get; set; } = "auto";
 
 		public string ImgVal { get; set; } = "";
+
+		/// <summary>This icon's own size (0 = the common size setting).</summary>
+		public int Size { get; set; }
 	}
 
 	private sealed class Live
@@ -88,6 +91,9 @@ internal sealed class BuffTracker : IDisposable
 		public string Key = "";
 
 		public bool Fallback;
+
+		/// <summary>An imagine buff showing another picture until the imagine picture loads (asked again every 1 s, 10 times).</summary>
+		public bool WaitImagine;
 
 		public long Born;
 
@@ -313,7 +319,16 @@ end)
 
 	// ------------------------------------------------------------------ settings
 
-	private int IconSize => Math.Clamp(_cfg?.Get("size", 48) ?? 48, 24, 96);
+	private const int MinSize = 16;
+
+	private const int MaxSize = 200;
+
+	private int IconSize => Math.Clamp(_cfg?.Get("size", 48) ?? 48, MinSize, MaxSize);
+
+	private int SizeOf(Item it)
+	{
+		return (it.Size > 0) ? Math.Clamp(it.Size, MinSize, MaxSize) : IconSize;
+	}
 
 	private int Pct(string key, int def)
 	{
@@ -1017,27 +1032,11 @@ end)
 		return set;
 	}
 
-	private int _builtSize;
+	// what each icon window was built with (element sizes and the layout are fixed at build)
+	private readonly Dictionary<string, (int size, bool bar)> _built = new Dictionary<string, (int, bool)>();
 
 	private void SyncWindows()
 	{
-		int size = IconSize;
-		if (size != _builtSize)
-		{
-			// size changed: rebuild all (element sizes are fixed at build)
-			foreach (IWindowControl w in _icons.Values)
-			{
-				try
-				{
-					w.Remove();
-				}
-				catch
-				{
-				}
-			}
-			_icons.Clear();
-			_builtSize = size;
-		}
 		HashSet<(string, int)> parts = PartOfAnother();
 		HashSet<string> want = new HashSet<string>();
 		int slot = 0;
@@ -1049,11 +1048,24 @@ end)
 			}
 			string id = WinId(it);
 			want.Add(id);
+			(int, bool) sig = (SizeOf(it), it.Gauge == "bar");
+			if (_icons.TryGetValue(id, out IWindowControl? old) && (!_built.TryGetValue(id, out var was) || was != sig))
+			{
+				try
+				{
+					old.Remove();
+				}
+				catch
+				{
+				}
+				_icons.Remove(id);
+			}
 			if (!_icons.ContainsKey(id))
 			{
 				try
 				{
-					_icons[id] = RegisterIcon(it, slot, size);
+					_icons[id] = RegisterIcon(it, slot, sig.Item1);
+					_built[id] = sig;
 				}
 				catch (Exception ex)
 				{
@@ -1072,6 +1084,7 @@ end)
 			{
 			}
 			_icons.Remove(id);
+			_built.Remove(id);
 		}
 	}
 
@@ -1098,7 +1111,7 @@ end)
 		float ch = (_s.Framework.CanvasHeight > 1) ? ((float)_s.Framework.CanvasHeight) : 1080f;
 		int col = slot % 10;
 		int row = slot / 10;
-		WindowRect rect = new WindowRect(cw / 2f - 5f * (size + 12f) + col * (size + 12f), ch * 0.62f + row * (size + 12f), size + 8f, 0f);
+		WindowRect rect = new WindowRect(cw / 2f - 5f * (size + 12f) + col * (size + 12f), ch * 0.62f + row * (size + 12f), ((key.Gauge == "bar") ? (size * 4f) : size) + 8f, 0f);
 		float t = RingArt.Thickness(size);
 		int inset = (int)MathF.Ceiling(2f * t + 3f);
 		int iconPx = Math.Max(8, size - 2 * inset);
@@ -1185,49 +1198,22 @@ end)
 				Height = size * 0.36f
 			}
 		});
-		// bar gauge (user 12-09): square icon, then a bar whose fill shrinks from the right end to the left as the time runs out
-		HudElement squareTex = new GameTextureElement(() => view().Tex?.T, size, size, () => view().Tex?.Uv ?? new UvRect(0f, 0f, 1f, 1f))
-		{
-			CornerRadius = Math.Max(2, size / 8),
-			Fill = true
-		};
-		HudElement squareLabel = new TextElement(() => view().Label, () => new ColorRgba(1f, 1f, 1f, 1f), Emphasis: true, size, TextAlign.Center, Shadow: true, Math.Max(9, size / 3), 1, NoWrap: true)
-		{
-			Bold = true
-		};
-		HudElement barIcon = new LayerStackElement(new SpacerElement(size, size), new StackLayer(new ConditionalElement(() => view().Tex?.T != null, squareTex, squareLabel, Fill: true))
-		{
-			Rect = new LayerRect
-			{
-				Left = 0f,
-				Top = 0f,
-				Width = size,
-				Height = size
-			}
-		}, new StackLayer(new TextElement(() => view().StackText, () => new ColorRgba(1f, 0.92f, 0.45f, Pct("stacks_opacity", 100) / 100f), Emphasis: true, size * 0.6f, TextAlign.Right, Shadow: true, Math.Max(9, (int)(size * 0.26f)), 1, NoWrap: true)
-		{
-			Bold = true
-		})
-		{
-			Rect = new LayerRect
-			{
-				Right = 0f,
-				Bottom = 0f,
-				Width = size * 0.6f,
-				Height = size * 0.36f
-			}
-		});
+		// bar gauge (user 12-09/10): only a bar (no picture), its fill shrinks from the right end to the left as the time runs out
 		Item? first = item();
+		Func<float> barA = () => Pct("bar_opacity", 100) / 100f;
 		HudElement bar = new BarElement(() => view().Present ? view().Bar : 0f, Rgb((first != null) ? ColorOf(first, first.TimeUid) : "#4FC3F7"), () => view().BarText)
 		{
 			Width = size * 4f,
 			Height = Math.Max(12f, size * 0.5f),
 			LabelInside = true,
 			LabelFontSize = Math.Max(10, (int)(size * 0.28f)),
-			FillColorFn = () => view().InnerColor
+			FillColorFn = () => view().InnerColor with
+			{
+				A = barA()
+			},
+			TrackColorFn = () => new ColorRgba(0f, 0f, 0f, 0.45f * barA())
 		};
-		HudElement barRoot = new RowElement(new HudElement[2] { barIcon, bar }, 4f);
-		HudElement root = new ConditionalElement(() => view().Gauge == "bar", barRoot, ring);
+		HudElement root = (key.Gauge == "bar") ? bar : ring;
 		return _s.Windows.Register(new WindowRegistration(new WindowSpec(WinId(key), NameOf(uid), rect, WindowCategory.HUD, WindowPanelStyle.Borderless)
 		{
 			StartVisible = true,
@@ -1392,9 +1378,16 @@ end)
 		{
 			v.StackText = stacks.ToString(CultureInfo.InvariantCulture);
 		}
-		if (v.Gauge == "bar" && v.TimeText.Length > 0)
+		if (v.Gauge == "bar")
 		{
-			v.BarText = v.BarText + "  " + v.TimeText;
+			if (v.StackText.Length > 0)
+			{
+				v.BarText = v.BarText + " x" + v.StackText;
+			}
+			if (v.TimeText.Length > 0)
+			{
+				v.BarText = v.BarText + "  " + v.TimeText;
+			}
 		}
 		return v;
 	}
@@ -1422,7 +1415,7 @@ end)
 		if (same)
 		{
 			// game art loads asynchronously (first calls return null): a missing or fallback picture is asked again every 0.5 s for 20 s
-			if ((hit!.T != null && !hit.Fallback) || now - hit.Born > 20000 || now < hit.NextTry)
+			if ((hit!.T != null && !hit.Fallback) || now - hit.Born > (hit.WaitImagine ? 10000 : 20000) || now < hit.NextTry)
 			{
 				return hit;
 			}
@@ -1459,6 +1452,20 @@ end)
 				break;
 			default:
 			{
+				// imagine buffs: the round imagine picture first (user 12-09)
+				if (ImagineBuffs.SkillOf.TryGetValue(it.Uid, out int imagine))
+				{
+					t.T = ga.LoadImagineIcon(imagine, out uv);
+					if (t.T != null)
+					{
+						break;
+					}
+					uv = new UvRect(0f, 0f, 1f, 1f);
+					// not loaded yet: show the buff picture for now and keep asking for the imagine picture (user 12-10: every 1 s, 10 times)
+					t.Fallback = true;
+					t.WaitImagine = true;
+					t.NextTry = now + 1000;
+				}
 				if (!_meta.TryGetValue(it.Uid, out Meta? m))
 				{
 					_tex.Remove(cacheKey); // name/icon not read yet: try again later
@@ -1779,7 +1786,44 @@ end)
 			}),
 			new SpacerElement()
 		}, 6f);
-		return new BubbleElement(new ColumnElement(new HudElement[3] { line1, line2, line3 }, 4f))
+		// this icon's own size (user 12-10); "공통" goes back to the common size setting
+		HudElement line4 = new RowElement(new HudElement[5]
+		{
+			new TextElement(() => L("크기"), () => Muted(), Emphasis: false, 0f, TextAlign.Left, Shadow: false, 11, 1, NoWrap: true),
+			new SliderElement(delegate
+			{
+				Item? x = it();
+				return (x == null) ? 0f : ((SizeOf(x) - MinSize) / (float)(MaxSize - MinSize));
+			}, delegate(float f)
+			{
+				Item? x = it();
+				int v = (int)MathF.Round(MinSize + f * (MaxSize - MinSize));
+				if (x != null && x.Size != v)
+				{
+					x.Size = v;
+					SaveItems();
+				}
+			})
+			{
+				Width = 220f
+			},
+			new TextElement(delegate
+			{
+				Item? x = it();
+				return (x == null) ? "" : (SizeOf(x).ToString(CultureInfo.InvariantCulture) + ((x.Size > 0) ? "" : (" " + L("(공통)"))));
+			}, () => Muted(), Emphasis: false, 70f, TextAlign.Left, Shadow: false, 11, 1, NoWrap: true),
+			new ButtonElement(() => L("공통"), delegate
+			{
+				Item? x = it();
+				if (x != null && x.Size != 0)
+				{
+					x.Size = 0;
+					SaveItems();
+				}
+			}, null, MenuButtonStyle.Outline, null, 50f),
+			new SpacerElement()
+		}, 6f);
+		return new BubbleElement(new ColumnElement(new HudElement[4] { line1, line2, line3, line4 }, 4f))
 		{
 			FillColorFn = () => _s.Theme.Colors.MenuText with
 			{
@@ -1897,13 +1941,14 @@ end)
 				return Fmt("프리셋: {0}", n);
 			}, () => Muted(), Emphasis: false, 0f, TextAlign.Left, Shadow: false, 0, 1, NoWrap: true)
 		}, 8f);
-		HudElement settings = new BubbleElement(new ColumnElement(new HudElement[7]
+		HudElement settings = new BubbleElement(new ColumnElement(new HudElement[8]
 		{
-			Slider("아이콘 크기", "size", 48, 24, 96, SyncWindows),
+			Slider("아이콘 크기", "size", 48, MinSize, MaxSize, SyncWindows),
 			Slider("있을 때 투명도", "present_opacity", 100, 0, 100),
 			Slider("없을 때 투명도", "absent_opacity", 40, 0, 100),
 			Slider("시간 투명도", "time_opacity", 100, 0, 100),
 			Slider("중첩 투명도", "stacks_opacity", 100, 0, 100),
+			Slider("막대 투명도", "bar_opacity", 100, 0, 100),
 			Sw(() => L("게임 기존 버프 표시 숨기기"), () => HideGameBar, delegate(bool v)
 			{
 				_cfg?.Set("hide_game_bar", v);

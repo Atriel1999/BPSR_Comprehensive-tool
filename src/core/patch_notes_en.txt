@@ -2,6 +2,9 @@
 - Guild Delivery: combos without enough Exchange listings now show "Low stock" and how many are left
 - Guild Delivery: tick [Hide items with low stock] to see only combos you can buy right now (saved per character)
 - Guild Delivery: listings for every needed item are checked before anything is bought
+- Buff Tracker: the bar style shows only the bar, with adjustable bar opacity
+- Buff Tracker: set the size of each icon separately, maximum size raised to 200
+- Buff Tracker: Imagine buffs now show the Imagine picture
 - Patch notes: see what changed in each version from the button at the bottom of the Toolkit menu
 
 # 3.8.0 | 2026-12-08
