@@ -1,0 +1,31 @@
+# 3.8.1 | 2026-12-17
+- Guild Delivery: combos without enough Exchange listings now show "Low stock" and how many are left
+- Guild Delivery: tick [Hide items with low stock] to see only combos you can buy right now (saved per character)
+- Guild Delivery: listings for every needed item are checked before anything is bought
+- Patch notes: see what changed in each version from the button at the bottom of the Toolkit menu
+
+# 3.8.0 | 2026-12-08
+- Buff Tracker: pick your own or your target's buffs and show them on screen as icons, rings or bars with the time left, with buff name search (Korean, English, Japanese)
+- Party Imagines: show the cooldowns of party members' equipped Imagines as circles in party order (breakthrough level, charges, cooldown speed-up and reset, parties of up to 5)
+- Share Imagine cooldowns between party members who use the Toolkit (can be turned off in the settings)
+
+# 3.7.0 | 2026-12-06
+- Homestead Delivery: deliver Homestead requests without going there, buy missing materials with Homestead coins automatically, open the Homestead shop, gathering requests
+- Photo spots: move to photo spots you have not taken yet and take the photo automatically
+- Book Collector added, English and Japanese supported
+
+# 3.6.0 | 2026-12-04
+- Guild Delivery: opens cooking and alchemy selection boxes to deliver for free, shows combos with and without boxes, shows how many bag items are used
+- Guild Delivery: [Box delivery settings] - don't use boxes that give Lv.3, blacklist for this season's Lv.3 cooking and alchemy items (saved per character)
+- Extreme Elite Target: also targets key normal monsters in Judgment in the Mirror and Cavern Zero (after elites), new Chest Collector icon
+
+# 3.5.0 | 2026-12-03
+- Boss Hunt added: pick bosses or elites and a kill count, then it goes through channels: move, auto battle, open the chest with a key
+- Chest Collector added: built-in chest list for 14 maps, travels the maps you pick and opens chests
+- Open the guild shop remotely, guild check-in button, update status shown in color on the top line of the menu
+
+# 3.3.0 | 2026-12-01
+- Everything in one Toolkit menu (Extreme Elite Target, Field AFK Spot Lock, Life Skill Profit, Guild Delivery)
+- Guild Delivery: suggests the cheapest combo of today's high-price items that fills 20,000, then buys, delivers and sends; uses fish in the bag for free
+- Life Skill Profit: gets the server rate automatically, adds up item levels, option to sell only the higher levels
+- Update: checks for a new version when you log in, press [Update] in the menu, applied the next time you start the game
