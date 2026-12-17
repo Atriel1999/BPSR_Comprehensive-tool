@@ -2,6 +2,7 @@
 - Guild Delivery: combos without enough Exchange listings now show "Low stock" and how many are left
 - Guild Delivery: tick [Hide items with low stock] to see only combos you can buy right now (saved per character)
 - Guild Delivery: listings for every needed item are checked before anything is bought
+- Guild Delivery: fixed yesterday's reward sometimes not being collected, which kept showing today as already delivered
 - Buff Tracker: the bar style shows only the bar, with adjustable bar opacity
 - Buff Tracker: set the size of each icon separately, maximum size raised to 200
 - Buff Tracker: Imagine buffs now show the Imagine picture
