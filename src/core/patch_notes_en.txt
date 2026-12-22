@@ -1,3 +1,9 @@
+# 3.8.2 | 2026-12-22
+- Life Skill Profit: the detail window shows how many of each item are listed on the Exchange (read when you press a profession)
+- Life Skill Profit: record listings every 10 minutes (off by default), with a trend against the day before and a listing trend chart (click an item)
+- Guild Delivery: [Check today] reads listings faster
+- Guild check-in: fixed stopping with "entry failed" even though you had arrived on the guild map
+
 # 3.8.1 | 2026-12-17
 - Guild Delivery: combos without enough Exchange listings now show "Low stock" and how many are left
 - Guild Delivery: tick [Hide items with low stock] to see only combos you can buy right now (saved per character)

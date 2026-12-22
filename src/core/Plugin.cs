@@ -141,7 +141,7 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 
 	private static readonly ColorRgba StatusOn = new ColorRgba(19f / 51f, 0.827451f, 47f / 85f);
 
-	private const string Version = "3.8.1";
+	private const string Version = "3.8.2";
 
 	private const string Title = "극한 엘리트타겟";
 
@@ -442,7 +442,7 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 
 	private static string CoreDir => (AppDomain.CurrentDomain.GetData("stellar.toolkit.dir") as string) ?? "";
 
-	private static string CoreInfo => (AppDomain.CurrentDomain.GetData("stellar.toolkit.core") as string) ?? "3.8.1";
+	private static string CoreInfo => (AppDomain.CurrentDomain.GetData("stellar.toolkit.core") as string) ?? "3.8.2";
 
 	private void ApplyWait()
 	{
@@ -2748,10 +2748,10 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 		{
 			byte[] lv = _s.Data.Read("last_version.txt");
 			string last = (lv != null) ? Encoding.UTF8.GetString(lv).Trim() : "";
-			_updApplied = last.Length > 0 && CoreSig.Compare("3.8.1", last) > 0;
-			if (last != "3.8.1")
+			_updApplied = last.Length > 0 && CoreSig.Compare("3.8.2", last) > 0;
+			if (last != "3.8.2")
 			{
-				_s.Data.Write("last_version.txt", Encoding.UTF8.GetBytes("3.8.1"));
+				_s.Data.Write("last_version.txt", Encoding.UTF8.GetBytes("3.8.2"));
 			}
 		}
 		catch
@@ -2766,7 +2766,7 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 			_updText = "v3.7.0";
 			return;
 		}
-		_updText = _updApplied ? F("v{0} 업데이트 적용됨 · 새 버전 확인 중…", "3.8.1") : F("v{0} · 업데이트 확인 중…", "3.8.1");
+		_updText = _updApplied ? F("v{0} 업데이트 적용됨 · 새 버전 확인 중…", "3.8.2") : F("v{0} · 업데이트 확인 중…", "3.8.2");
 		Task.Run(async delegate
 		{
 			_ = 1;
@@ -2776,7 +2776,7 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 				HttpResponseMessage httpResponseMessage = await h.GetAsync("https://api.github.com/repos/Atriel1999/bpsr_comprehensive-tool/releases/latest");
 				if (!httpResponseMessage.IsSuccessStatusCode)
 				{
-					_updText = F("v{0} · 업데이트 확인 실패 ({1})", "3.8.1", (int)httpResponseMessage.StatusCode);
+					_updText = F("v{0} · 업데이트 확인 실패 ({1})", "3.8.2", (int)httpResponseMessage.StatusCode);
 					return;
 				}
 				string json = await httpResponseMessage.Content.ReadAsStringAsync();
@@ -2787,12 +2787,12 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 				string text4 = (MiniJson.Str(json, "body") ?? "").Replace("\r", "");
 				if (text.Length == 0 || text2.Length == 0 || text3.Length == 0)
 				{
-					_updText = _updApplied ? F("v{0} 업데이트 적용됨 · 최신", "3.8.1") : F("v{0} · 최신", "3.8.1");
+					_updText = _updApplied ? F("v{0} 업데이트 적용됨 · 최신", "3.8.2") : F("v{0} · 최신", "3.8.2");
 					return;
 				}
-				if (CoreSig.Compare(text, "3.8.1") <= 0)
+				if (CoreSig.Compare(text, "3.8.2") <= 0)
 				{
-					_updText = _updApplied ? F("v{0} 업데이트 적용됨 · 최신", "3.8.1") : F("v{0} · 최신", "3.8.1");
+					_updText = _updApplied ? F("v{0} 업데이트 적용됨 · 최신", "3.8.2") : F("v{0} · 최신", "3.8.2");
 					return;
 				}
 				_updVer = text;
@@ -2802,12 +2802,12 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 					select x.Trim().TrimStart('-', '*', ' ') into x
 					where x.Length > 0
 					select x).Take(3));
-				_updText = F("새 버전 v{0} 있음 (지금 v{1}) · 업데이트를 누르세요", text, "3.8.1");
+				_updText = F("새 버전 v{0} 있음 (지금 v{1}) · 업데이트를 누르세요", text, "3.8.2");
 				_updState = 1;
 			}
 			catch (Exception ex)
 			{
-				_updText = F("v{0} · 업데이트 확인 실패", "3.8.1");
+				_updText = F("v{0} · 업데이트 확인 실패", "3.8.2");
 				try
 				{
 					_s.Log.Warning("[종합툴] update check: " + ex.Message);
