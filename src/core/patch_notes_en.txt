@@ -1,3 +1,9 @@
+# 3.9.0 | 2026-12-28
+- Auto Helper (new): repeats the skill of the number key you hold, uses skills by your conditions during Auto Battle, auto-ends Passion Burst
+- Auto Helper: save presets and exchange them with share codes
+- Rimuru mode (Auto Helper): picks the skill order in Auto Battle while transformed; with Igoreus equipped it leaves the form, casts it and transforms again
+- Buff Tracker: shows your own Imagine cooldowns (also while transformed)
+
 # 3.8.2 | 2026-12-22
 - Life Skill Profit: the detail window shows how many of each item are listed on the Exchange (read when you press a profession)
 - Life Skill Profit: record listings every 10 minutes (off by default), with a trend against the day before and a listing trend chart (click an item)

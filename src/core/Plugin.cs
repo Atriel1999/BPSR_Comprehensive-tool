@@ -141,7 +141,7 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 
 	private static readonly ColorRgba StatusOn = new ColorRgba(19f / 51f, 0.827451f, 47f / 85f);
 
-	private const string Version = "3.8.2";
+	private const string Version = "3.9.0";
 
 	private const string Title = "극한 엘리트타겟";
 
@@ -204,6 +204,8 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 	private Garden? _garden;
 
 	private BuffTracker? _buff;
+
+	private PassionTrace.InputHelper? _input;
 
 	private bool _uiBuilt;
 
@@ -442,7 +444,7 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 
 	private static string CoreDir => (AppDomain.CurrentDomain.GetData("stellar.toolkit.dir") as string) ?? "";
 
-	private static string CoreInfo => (AppDomain.CurrentDomain.GetData("stellar.toolkit.core") as string) ?? "3.8.2";
+	private static string CoreInfo => (AppDomain.CurrentDomain.GetData("stellar.toolkit.core") as string) ?? "3.9.0";
 
 	private void ApplyWait()
 	{
@@ -834,7 +836,7 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 
 	private void BuildHub()
 	{
-		ColumnElement columnElement = new ColumnElement(new HudElement[7]
+		ColumnElement columnElement = new ColumnElement(new HudElement[8]
 		{
 			// Extreme elite target | buff tracker share the first row (user layout 12-08); half card status must fit ~130 px
 			new RowElement(new HudElement[2]
@@ -848,6 +850,10 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 					_buff?.Open();
 				})
 			}, 8f, RowJustify.Left),
+			HubCard("icon_input.png", () => L("오토 도우미"), () => L(_input?.CardStatus() ?? ""), () => _input?.Running ?? false, delegate
+			{
+				_input?.Open();
+			}),
 			HubCard("icon_field.png", () => L("필드 방치 위치고정"), () => _hasAnchor ? (_anchorOn ? F("고정됨 · 엘리트 없으면 {0}초 뒤 복귀", WaitText()) : L("고정됨 · 복귀 꺼짐")) : L("자리 고정 안 됨"), () => _hasAnchor && _anchorOn, delegate
 			{
 				Show(_fieldWindow);
@@ -1116,6 +1122,13 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 		}
 		try
 		{
+			_input?.Dispose();
+		}
+		catch
+		{
+		}
+		try
+		{
 			_boss?.Dispose();
 		}
 		catch
@@ -1294,6 +1307,17 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 				catch (Exception exT)
 				{
 					_s.Log.Warning("[종합툴] 버프 트래커 창 실패: " + exT.Message);
+				}
+				try
+				{
+					PassionTrace.Tr.Lookup = L;
+					PassionTrace.Tr.Language = () => _s.Localization.Language;
+					PassionTrace.InputHelper.PressAuto = _api.PressAutoBattle;
+					_input = new PassionTrace.InputHelper(_s);
+				}
+				catch (Exception exI)
+				{
+					_s.Log.Warning("[종합툴] 오토 도우미 창 실패: " + exI.Message);
 				}
 				BuildUi();
 				RegisterHotkeys();
@@ -2748,10 +2772,10 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 		{
 			byte[] lv = _s.Data.Read("last_version.txt");
 			string last = (lv != null) ? Encoding.UTF8.GetString(lv).Trim() : "";
-			_updApplied = last.Length > 0 && CoreSig.Compare("3.8.2", last) > 0;
-			if (last != "3.8.2")
+			_updApplied = last.Length > 0 && CoreSig.Compare("3.9.0", last) > 0;
+			if (last != "3.9.0")
 			{
-				_s.Data.Write("last_version.txt", Encoding.UTF8.GetBytes("3.8.2"));
+				_s.Data.Write("last_version.txt", Encoding.UTF8.GetBytes("3.9.0"));
 			}
 		}
 		catch
@@ -2766,7 +2790,7 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 			_updText = "v3.7.0";
 			return;
 		}
-		_updText = _updApplied ? F("v{0} 업데이트 적용됨 · 새 버전 확인 중…", "3.8.2") : F("v{0} · 업데이트 확인 중…", "3.8.2");
+		_updText = _updApplied ? F("v{0} 업데이트 적용됨 · 새 버전 확인 중…", "3.9.0") : F("v{0} · 업데이트 확인 중…", "3.9.0");
 		Task.Run(async delegate
 		{
 			_ = 1;
@@ -2776,7 +2800,7 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 				HttpResponseMessage httpResponseMessage = await h.GetAsync("https://api.github.com/repos/Atriel1999/bpsr_comprehensive-tool/releases/latest");
 				if (!httpResponseMessage.IsSuccessStatusCode)
 				{
-					_updText = F("v{0} · 업데이트 확인 실패 ({1})", "3.8.2", (int)httpResponseMessage.StatusCode);
+					_updText = F("v{0} · 업데이트 확인 실패 ({1})", "3.9.0", (int)httpResponseMessage.StatusCode);
 					return;
 				}
 				string json = await httpResponseMessage.Content.ReadAsStringAsync();
@@ -2787,12 +2811,12 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 				string text4 = (MiniJson.Str(json, "body") ?? "").Replace("\r", "");
 				if (text.Length == 0 || text2.Length == 0 || text3.Length == 0)
 				{
-					_updText = _updApplied ? F("v{0} 업데이트 적용됨 · 최신", "3.8.2") : F("v{0} · 최신", "3.8.2");
+					_updText = _updApplied ? F("v{0} 업데이트 적용됨 · 최신", "3.9.0") : F("v{0} · 최신", "3.9.0");
 					return;
 				}
-				if (CoreSig.Compare(text, "3.8.2") <= 0)
+				if (CoreSig.Compare(text, "3.9.0") <= 0)
 				{
-					_updText = _updApplied ? F("v{0} 업데이트 적용됨 · 최신", "3.8.2") : F("v{0} · 최신", "3.8.2");
+					_updText = _updApplied ? F("v{0} 업데이트 적용됨 · 최신", "3.9.0") : F("v{0} · 최신", "3.9.0");
 					return;
 				}
 				_updVer = text;
@@ -2802,12 +2826,12 @@ public sealed class Plugin : IStellarPlugin, IDisposable
 					select x.Trim().TrimStart('-', '*', ' ') into x
 					where x.Length > 0
 					select x).Take(3));
-				_updText = F("새 버전 v{0} 있음 (지금 v{1}) · 업데이트를 누르세요", text, "3.8.2");
+				_updText = F("새 버전 v{0} 있음 (지금 v{1}) · 업데이트를 누르세요", text, "3.9.0");
 				_updState = 1;
 			}
 			catch (Exception ex)
 			{
-				_updText = F("v{0} · 업데이트 확인 실패", "3.8.2");
+				_updText = F("v{0} · 업데이트 확인 실패", "3.9.0");
 				try
 				{
 					_s.Log.Warning("[종합툴] update check: " + ex.Message);

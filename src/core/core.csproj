@@ -21,5 +21,11 @@
     <Reference Include="Stellar.Abstractions"><HintPath>$(GameDir)\BepInEx\plugins\Stellar.Framework\Stellar.Abstractions.dll</HintPath></Reference>
     <Reference Include="0Harmony"><HintPath>$(GameDir)\BepInEx\core\0Harmony.dll</HintPath></Reference>
     <Reference Include="UnityEngine.CoreModule"><HintPath>$(GameDir)\BepInEx\interop\UnityEngine.CoreModule.dll</HintPath></Reference>
+    <Reference Include="Panda.Script"><HintPath>$(GameDir)\BepInEx\interop\Panda.Script.dll</HintPath></Reference>
+    <Reference Include="Panda.ZRpcGen"><HintPath>$(GameDir)\BepInEx\interop\Panda.ZRpcGen.dll</HintPath></Reference>
+    <Reference Include="ZUtil"><HintPath>$(GameDir)\BepInEx\interop\ZUtil.dll</HintPath></Reference>
+    <Reference Include="Il2Cppmscorlib"><HintPath>$(GameDir)\BepInEx\interop\Il2Cppmscorlib.dll</HintPath></Reference>
+    <Reference Include="UnityEngine.InputLegacyModule"><HintPath>$(GameDir)\BepInEx\interop\UnityEngine.InputLegacyModule.dll</HintPath></Reference>
+    <Reference Include="Il2CppInterop.Runtime"><HintPath>$(GameDir)\BepInEx\core\Il2CppInterop.Runtime.dll</HintPath></Reference>
   </ItemGroup>
 </Project>

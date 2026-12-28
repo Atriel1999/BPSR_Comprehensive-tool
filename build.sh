@@ -20,6 +20,8 @@ RES=""; for f in src/core/*.png src/core/Lang.*.json src/core/*.txt; do RES="$RE
 dotnet "$CSC" $OPTS -out:out/core.bin $RES $REFS \
   -r:"$STELLAR_ABS" -r:"$HARMONY" -r:"$BEPINEX/interop/UnityEngine.CoreModule.dll" \
   -r:"$BEPINEX/interop/Il2Cppmscorlib.dll" -r:"$BEPINEX/core/Il2CppInterop.Runtime.dll" \
+  -r:"$BEPINEX/interop/Panda.Script.dll" -r:"$BEPINEX/interop/Panda.ZRpcGen.dll" -r:"$BEPINEX/interop/ZUtil.dll" \
+  -r:"$BEPINEX/interop/UnityEngine.InputLegacyModule.dll" \
   src/core/*.cs src/shared/*.cs
 # 2) 서명
 python3 sign.py "$SIGN_KEY" out/core.bin "$VER"

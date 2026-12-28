@@ -248,6 +248,9 @@ end)
 
 	private long _nextRead;
 
+	// when the own imagine cooldowns were read (the shown time runs on from there)
+	private long _selfAt;
+
 	private long _nextSpec;
 
 	private long _target;
@@ -299,6 +302,11 @@ end)
 
 	private readonly AllyImagine _ally;
 
+	// my own imagines (user 12-28): items with Src "imagine", Uid 1 or 2 = the first or second imagine slot
+	private const string Mine = "imagine";
+
+	private readonly SelfImagine _self;
+
 	private string _allyText = "";
 
 	private long _allyNext;
@@ -308,6 +316,7 @@ end)
 		_s = s;
 		L = l;
 		_ally = new AllyImagine(s, () => _cfg, Gate);
+		_self = new SelfImagine(s);
 	}
 
 	private static long Now => Environment.TickCount64;
@@ -507,6 +516,11 @@ end)
 		{
 			_nextRead = now + 100;
 			ReadBuffs(now);
+			if (editorOpen || _items.Any((Item i) => i.Src == Mine && !i.Hide))
+			{
+				_self.Tick(now);
+				_selfAt = now;
+			}
 		}
 		if (now >= _nextBar)
 		{
@@ -740,6 +754,10 @@ end)
 	{
 		foreach (Item it in _items)
 		{
+			if (it.Src == Mine)
+			{
+				continue;
+			}
 			foreach (int u in new int[3] { it.Uid, it.TimeUid, it.ResetUid })
 			{
 				if (u > 0 && !_meta.ContainsKey(u))
@@ -784,6 +802,22 @@ end)
 				_meta[id] = new Meta();
 			}
 		}
+	}
+
+	private SelfImagine.Cd MineCd(int slot)
+	{
+		return (slot >= 1 && slot <= 2) ? _self.Now[slot - 1] : default(SelfImagine.Cd);
+	}
+
+	/// <summary>Shown name of an item: a buff's name, or the imagine now in that slot.</summary>
+	private string NameOf(Item it)
+	{
+		if (it.Src != Mine)
+		{
+			return NameOf(it.Uid);
+		}
+		SelfImagine.Cd c = MineCd(it.Uid);
+		return (c.Known && c.Info.Name.Length > 0) ? c.Info.Name : Fmt("{0}번 이매진", it.Uid);
 	}
 
 	/// <summary>Shown name: the game name, else the psychoscope node name, else the developers' name, else the number.</summary>
@@ -1135,6 +1169,19 @@ end)
 				Width = iconPx,
 				Height = iconPx
 			}
+		}, new StackLayer(new ImageElement(() => RingArt.Disc(iconPx), iconPx, iconPx)
+		{
+			Tint = () => new ColorRgba(0f, 0f, 0f, 0.5f)
+		})
+		{
+			Visible = () => view().Dark,
+			Rect = new LayerRect
+			{
+				Left = inset,
+				Top = inset,
+				Width = iconPx,
+				Height = iconPx
+			}
 		}, new StackLayer(new ImageElement(() => RingArt.Get(size, outer: false, 1f), size, size)
 		{
 			Tint = () => view().InnerColor with
@@ -1214,7 +1261,7 @@ end)
 			TrackColorFn = () => new ColorRgba(0f, 0f, 0f, 0.45f * barA())
 		};
 		HudElement root = (key.Gauge == "bar") ? bar : ring;
-		return _s.Windows.Register(new WindowRegistration(new WindowSpec(WinId(key), NameOf(uid), rect, WindowCategory.HUD, WindowPanelStyle.Borderless)
+		return _s.Windows.Register(new WindowRegistration(new WindowSpec(WinId(key), (src == Mine) ? Fmt("{0}번 이매진", uid) : NameOf(uid), rect, WindowCategory.HUD, WindowPanelStyle.Borderless)
 		{
 			StartVisible = true,
 			Draggable = true,
@@ -1228,7 +1275,7 @@ end)
 				{
 					return false;
 				}
-				return _s.Windows.IsLayoutEditing || i.Src == "me" || (_target != 0L && _hasTarget);
+				return _s.Windows.IsLayoutEditing || i.Src == "me" || i.Src == Mine || (_target != 0L && _hasTarget);
 			}
 		}, root));
 	}
@@ -1246,6 +1293,9 @@ end)
 		public string StackText = "";
 
 		public bool Present;
+
+		// own imagine with no charge ready: the picture is shaded
+		public bool Dark;
 
 		public float Inner;
 
@@ -1311,8 +1361,63 @@ end)
 		return (src ?? it).Color;
 	}
 
+	private static string Secs(long ms)
+	{
+		float sec = ms / 1000f;
+		return (sec >= 10f) ? ((int)sec).ToString(CultureInfo.InvariantCulture) : sec.ToString("0.0", CultureInfo.InvariantCulture);
+	}
+
+	/// <summary>My own imagine: the ring and the time run to the next charge, the number is the charges ready.</summary>
+	private View ComputeMine(Item it, long now)
+	{
+		SelfImagine.Cd c = MineCd(it.Uid);
+		long left = Math.Max(0L, c.Left - (now - _selfAt));
+		View v = new View
+		{
+			Tex = TexOf(it),
+			Label = LabelOf(it),
+			Gauge = Gauges.Contains(it.Gauge) ? it.Gauge : "ring",
+			InnerColor = Rgb(it.Color),
+			OuterColor = Rgb(it.Color),
+			Alpha = Pct(c.Known ? "present_opacity" : "absent_opacity", c.Known ? 100 : 40) / 100f
+		};
+		if (v.Gauge == "bar")
+		{
+			v.BarText = NameOf(it);
+		}
+		if (!c.Known)
+		{
+			return v;
+		}
+		if (c.Left > 0 && c.Total > 0)
+		{
+			float frac = Math.Clamp(left / (float)c.Total, 0f, 1f);
+			v.Present = true;
+			v.Dark = c.Ready <= 0;
+			v.Inner = (v.Gauge == "ring-reverse") ? (1f - frac) : frac;
+			v.Bar = frac;
+			if (it.Time)
+			{
+				v.TimeText = Secs(left);
+			}
+		}
+		if (it.Stacks && c.Max > 1)
+		{
+			v.StackText = c.Ready.ToString(CultureInfo.InvariantCulture);
+		}
+		if (v.Gauge == "bar")
+		{
+			v.BarText += ((v.StackText.Length > 0) ? (" x" + v.StackText) : "") + ((v.TimeText.Length > 0) ? ("  " + v.TimeText) : "");
+		}
+		return v;
+	}
+
 	private View Compute(Item it, long now)
 	{
+		if (it.Src == Mine)
+		{
+			return ComputeMine(it, now);
+		}
 		Dictionary<int, Live> live = (it.Src == "me") ? _me : _tgt;
 		live.TryGetValue(it.Uid, out Live? own);
 		Live? time = (it.TimeUid > 0) ? (live.TryGetValue(it.TimeUid, out Live? a) ? a : null) : own;
@@ -1398,7 +1503,7 @@ end)
 		{
 			return it.ImgVal;
 		}
-		string n = NameOf(it.Uid).Trim('(', ')');
+		string n = NameOf(it).Trim('(', ')');
 		return (n.Length > 2) ? n.Substring(0, 2) : n;
 	}
 
@@ -1409,6 +1514,11 @@ end)
 	private Tex? TexOf(Item it)
 	{
 		string key = it.ImgMode + ":" + it.ImgVal + ":" + it.Uid.ToString(CultureInfo.InvariantCulture) + ":" + _sub.ToString(CultureInfo.InvariantCulture);
+		int mine = (it.Src == Mine) ? (MineCd(it.Uid).Known ? MineCd(it.Uid).Info.SkillId : 0) : -1;
+		if (mine >= 0)
+		{
+			key = key + ":" + mine.ToString(CultureInfo.InvariantCulture); // another imagine put in the slot = another picture
+		}
 		string cacheKey = it.Src + "." + it.Uid.ToString(CultureInfo.InvariantCulture);
 		long now = Now;
 		bool same = _tex.TryGetValue(cacheKey, out Tex? hit) && hit.Key == key;
@@ -1452,6 +1562,11 @@ end)
 				break;
 			default:
 			{
+				if (mine >= 0)
+				{
+					t.T = (mine > 0) ? ga.LoadImagineIcon(mine, out uv) : null;
+					break;
+				}
 				// imagine buffs: the round imagine picture first (user 12-09)
 				if (ImagineBuffs.SkillOf.TryGetValue(it.Uid, out int imagine))
 				{
@@ -1508,8 +1623,8 @@ end)
 
 	private void Rows()
 	{
-		_rowItems = _items.Where((Item i) => i.Src == _tab).ToList();
-		HashSet<int> tracked = _rowItems.Select((Item i) => i.Uid).ToHashSet();
+		_rowItems = _items.Where((Item i) => i.Src == _tab || (_tab == "me" && i.Src == Mine)).OrderBy((Item i) => (i.Src == Mine) ? 0 : 1).ToList();
+		HashSet<int> tracked = _rowItems.Where((Item i) => i.Src == _tab).Select((Item i) => i.Uid).ToHashSet();
 		long now = Now;
 		_cands = _seen.Where((KeyValuePair<(string, int), Seen> p) => p.Key.Item1 == _tab && !tracked.Contains(p.Key.Item2) && now - p.Value.At <= RecentMs).OrderByDescending((KeyValuePair<(string, int), Seen> p) => p.Value.At).Take(PoolRows)
 			.Select((KeyValuePair<(string, int), Seen> p) => (p.Key.Item2, p.Value.L))
@@ -1537,9 +1652,44 @@ end)
 			Uid = uid,
 			Src = src
 		});
-		_metaWant.Add(uid);
+		if (src != Mine)
+		{
+			_metaWant.Add(uid);
+		}
 		_note = "";
 		SaveItems();
+	}
+
+	private bool MineOn(int slot)
+	{
+		return !(Find(Mine, slot)?.Hide ?? true);
+	}
+
+	/// <summary>Switch of one of my two imagines. Off keeps the item, so its colour and size are still there when it comes back on.</summary>
+	private void SetMine(int slot, bool on)
+	{
+		Item? it = Find(Mine, slot);
+		if (it != null)
+		{
+			it.Hide = !on;
+			SaveItems();
+		}
+		else if (on)
+		{
+			Add(Mine, slot);
+		}
+	}
+
+	private HudElement MineSwitch(int slot)
+	{
+		return Sw(delegate
+		{
+			SelfImagine.Cd c = MineCd(slot);
+			return Fmt("{0}번 이매진", slot) + (c.Known ? (": " + c.Info.Name) : "");
+		}, () => MineOn(slot), delegate(bool v)
+		{
+			SetMine(slot, v);
+		});
 	}
 
 	private void Remove(Item it)
@@ -1561,7 +1711,11 @@ end)
 
 	private string ShortName(int uid)
 	{
-		string n = NameOf(uid);
+		return Short(NameOf(uid));
+	}
+
+	private static string Short(string n)
+	{
 		if (n.Length > 14)
 		{
 			n = n.Substring(0, 13) + "…";
@@ -1615,7 +1769,7 @@ end)
 	{
 		ids = new List<int> { 0 };
 		List<string> names = new List<string> { L("없음") };
-		foreach (Item o in _items.Where((Item o) => o.Src == it.Src && o.Uid != it.Uid))
+		foreach (Item o in _items.Where((Item o) => it.Src != Mine && o.Src == it.Src && o.Uid != it.Uid))
 		{
 			ids.Add(o.Uid);
 			names.Add(ShortName(o.Uid) + " (" + o.Uid.ToString(CultureInfo.InvariantCulture) + ")");
@@ -1636,7 +1790,7 @@ end)
 			new TextElement(delegate
 			{
 				Item? x = it();
-				return (x == null) ? "" : (ShortName(x.Uid) + "  " + x.Uid.ToString(CultureInfo.InvariantCulture));
+				return (x == null) ? "" : ((x.Src == Mine) ? (Short(NameOf(x)) + "  " + Fmt("{0}번 이매진", x.Uid)) : (ShortName(x.Uid) + "  " + x.Uid.ToString(CultureInfo.InvariantCulture)));
 			}, () => TextC(), Emphasis: true, 250f, TextAlign.Left, Shadow: false, 0, 1, NoWrap: true),
 			new TextElement(() => isPart() ? L("(다른 아이콘의 조합/바깥링에 쓰임 · 링 색만 적용)") : "", () => Muted(), Emphasis: false, 0f, TextAlign.Left, Shadow: false, 11, 1, NoWrap: true),
 			new SpacerElement(),
@@ -1670,7 +1824,7 @@ end)
 					SaveItems();
 				}
 			}, null, MenuButtonStyle.Outline, null, 62f),
-			new ButtonElement(() => (it()?.Stacks ?? false) ? L("중첩 ✓") : L("중첩 ✗"), delegate
+			new ButtonElement(() => (it()?.Src == Mine) ? ((it()?.Stacks ?? false) ? L("횟수 ✓") : L("횟수 ✗")) : ((it()?.Stacks ?? false) ? L("중첩 ✓") : L("중첩 ✗")), delegate
 			{
 				Item? x = it();
 				if (x != null)
@@ -1705,8 +1859,8 @@ end)
 					SaveItems();
 				}
 			}, null, MenuButtonStyle.Outline, null, 74f),
-			new TextElement(() => L("조합"), () => Muted(), Emphasis: false, 0f, TextAlign.Left, Shadow: false, 11, 1, NoWrap: true),
-			new DropdownElement(delegate
+			new TextElement(() => (it()?.Src == Mine) ? "" : L("조합"), () => Muted(), Emphasis: false, 0f, TextAlign.Left, Shadow: false, 11, 1, NoWrap: true),
+			new ConditionalElement(() => it()?.Src != Mine, new DropdownElement(delegate
 			{
 				Item? x = it();
 				if (x == null)
@@ -1732,12 +1886,12 @@ end)
 					}
 					SaveItems();
 				}
-			}, 150f),
+			}, 150f)),
 			new SpacerElement()
 		}, 6f);
 		HudElement line3 = new RowElement(new HudElement[6]
 		{
-			new TextElement(() => L("바깥링"), () => Muted(), Emphasis: false, 0f, TextAlign.Left, Shadow: false, 11, 1, NoWrap: true),
+			new TextElement(() => (it()?.Src == Mine) ? "" : L("바깥링"), () => Muted(), Emphasis: false, 0f, TextAlign.Left, Shadow: false, 11, 1, NoWrap: true),
 			new ConditionalElement(() => (it()?.TimeUid ?? 0) > 0, new DropdownElement(delegate
 			{
 				Item? x = it();
@@ -1760,7 +1914,7 @@ end)
 					x.ResetUid = (k >= 0 && k < ids.Count) ? ids[k] : 0;
 					SaveItems();
 				}
-			}, 150f), new TextElement(() => L("조합을 먼저 고르세요"), () => Muted(), Emphasis: false, 150f, TextAlign.Left, Shadow: false, 11, 1, NoWrap: true)),
+			}, 150f), new TextElement(() => (it()?.Src == Mine) ? "" : L("조합을 먼저 고르세요"), () => Muted(), Emphasis: false, 150f, TextAlign.Left, Shadow: false, 11, 1, NoWrap: true)),
 			new TextElement(() => L("그림"), () => Muted(), Emphasis: false, 0f, TextAlign.Left, Shadow: false, 11, 1, NoWrap: true),
 			new DropdownElement(() => Math.Max(0, Array.IndexOf(ImgModes, it()?.ImgMode ?? "auto")), () => ImgModeNames.Select((string n) => L(n)).ToList(), delegate(int k)
 			{
@@ -1986,9 +2140,15 @@ end)
 			}, null, MenuButtonStyle.Outline, null, 56f),
 			new TextElement(() => _note, () => new ColorRgba(1f, 0.6f, 0.4f, 1f), Emphasis: false, 0f, TextAlign.Left, Shadow: false, 11, 1, NoWrap: true)
 		}, 8f);
-		HudElement main = new ColumnElement(new HudElement[8]
+		HudElement main = new ColumnElement(new HudElement[9]
 		{
 			settings,
+			new ConditionalElement(() => _tab == "me", new ColumnElement(new HudElement[3]
+			{
+				new TextElement(() => L("내 이매진 쿨타임 (변신 중에도 보임)"), () => TextC(), Emphasis: true, 0f, TextAlign.Left, Shadow: false, 0, 1, NoWrap: true),
+				MineSwitch(1),
+				MineSwitch(2)
+			}, 4f)),
 			new TextElement(() => Fmt("고른 것 ({0})", _rowItems.Count), () => TextC(), Emphasis: true, 0f, TextAlign.Left, Shadow: false, 0, 1, NoWrap: true),
 			new ScrollElement(new ListElement(delegate
 			{
