@@ -1,3 +1,7 @@
+# 3.9.1 | 2026-12-29
+- Rimuru mode: fixed Igoreus giving no buff after leaving the form
+- Rimuru mode: when the transformation is cut off, it keeps fighting with Auto Battle and transforms again once the cooldown ends
+
 # 3.9.0 | 2026-12-28
 - Auto Helper (new): repeats the skill of the number key you hold, uses skills by your conditions during Auto Battle, auto-ends Passion Burst
 - Auto Helper: save presets and exchange them with share codes
