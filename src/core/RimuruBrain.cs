@@ -71,6 +71,10 @@ internal sealed class RimuruBrain
 
 	private double cloneAt = -1e9, resonanceAt = -1.0, holdSince = -1.0;
 
+	// The server can refuse a skill: it shows for about 0.1 s and no cooldown starts. Pressed on and on that only gave the
+	// cut scene ten times and stopped the normals too (12-28, after a revive). Two in a row and the skill rests.
+	private int refusedSkill, refusals;
+
 	private readonly Dictionary<Act, double> blocked = new Dictionary<Act, double>();
 
 	public Act Choice => decided ? choice : Act.None;
@@ -79,6 +83,7 @@ internal sealed class RimuruBrain
 	{
 		current = 0; castAt = cloneAt = -1e9; lastBlue = -1; resonanceAt = pressSince = holdSince = -1.0;
 		fresh = true; opening = lanceSpent = false; lastProgress = 0;
+		refusedSkill = refusals = 0;
 		decided = gained = moving = nudge = held = false; choice = Act.None; nextPress = 0.0; blocked.Clear();
 	}
 
@@ -86,8 +91,28 @@ internal sealed class RimuruBrain
 
 	public static int SkillOf(Act a) => a switch { Act.Normal => 2701, Act.Dash => 2704, Act.Clone => 2705, Act.Megiddo => 2706, Act.Lance => 2707, _ => 0 };
 
+	private void CountRefusal(in Sense s)
+	{
+		if (current < 2704 || current > 2707) return;
+		bool refused = s.Now - castAt < 300.0 && current switch
+		{
+			2705 => s.CloneLeft <= 0.0,
+			2706 => s.MegiddoLeft <= 0.0,
+			_ => s.Blue >= blueAtCast,
+		};
+		if (!refused) { if (refusedSkill == current) refusals = 0; return; }
+		if (refusedSkill != current) { refusedSkill = current; refusals = 0; }
+		if (++refusals < 2) return;
+		refusals = 0;
+		Act a = current switch { 2704 => Act.Dash, 2705 => Act.Clone, 2706 => Act.Megiddo, _ => Act.Lance };
+		blocked[a] = s.Now + BlockFor;
+		if (a == Act.Clone) cloneAt = -1e9; // it never came out
+		Log?.Invoke("REFUSED twice, resting " + a);
+	}
+
 	private void Cast(in Sense s, int id)
 	{
+		CountRefusal(s);
 		bool pressing = decided && !nudge && pressSince >= 0.0;
 		Log?.Invoke($"CAST {id} after {Math.Min(99999, s.Now - castAt):0}ms blue={s.Blue}" + (pressing ? " pressed=" + choice : ""));
 		current = id; castAt = s.Now; blueAtCast = s.Blue; gained = false;

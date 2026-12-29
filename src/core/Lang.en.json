@@ -960,6 +960,7 @@
  "이그레우스와 변신이 준비됐을 때만 풉니다.": "It leaves only when both are off cooldown.",
  "끄면 변신을 풀지 않습니다.": "When off, it never leaves the form.",
  "이그레우스 쓰고 다시 변신": "casting Igoreus, then transforming",
+ "변신 쿨타임 대기": "waiting for the transformation cooldown",
  "변신 직후 대기": "waiting for the transformation to finish",
  "리무루 모드 켜짐": "Rimuru mode on",
  "변신 대기": "waiting to transform",

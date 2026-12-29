@@ -8,6 +8,7 @@ using RimuruPlan;
 using Stellar.Abstractions.Domain;
 using Stellar.Abstractions.Services;
 using UnityEngine;
+using Zproto;
 using ZUtil;
 
 namespace PassionTrace;
@@ -36,6 +37,19 @@ internal sealed partial class InputHelper
 	private const double KeySettle = 200.0;
 
 	private double formAt = -1.0;
+
+	// Transform cooldown the game itself has shown for this cast. Once that is gone it is over, whatever the server list says
+	// (the list does not know that cooldowns run faster with Tina).
+	private long transformGameBegin;
+
+	private bool formNow, focusSeen = true;
+
+	private double traceX, traceZ;
+
+	// Auto battle while waiting after a cut off transformation: switched on at most three times, never again once it was on.
+	private bool cutAutoDone;
+	private int cutAutoTries;
+	private double cutAutoNext;
 
 	private string traceKeys = "";
 
@@ -155,6 +169,8 @@ internal sealed partial class InputHelper
 				case FastBuff: fastOn = true; if (b.CreateTimeMs + b.DurationMs > fastEnd) { fastEnd = b.CreateTimeMs + b.DurationMs; fastMs = b.DurationMs; } break;
 				}
 			}
+			formNow = form;
+			if (Application.isFocused != focusSeen) { focusSeen = Application.isFocused; if (form || cycle.Active) RimuruNote(focusSeen ? "FOCUS back" : "FOCUS lost"); }
 			if (!form) formAt = -1.0;
 			else if (formAt < 0.0) { formAt = Now; RimuruNote("FORM"); }
 			ZEntityMgr mgr = ZSingleton<ZEntityMgr>.Instance;
@@ -169,8 +185,10 @@ internal sealed partial class InputHelper
 			}
 			bool auto = player != null && player.GetIsAutoBattle();
 			if (auto != autoSeen) RimuruNote("AUTO " + (auto ? "on" : "off") + (form ? "" : " (not transformed)"));
+			bool autoWas = autoSeen;
 			autoSeen = auto;
-			if (Application.isFocused && Input.GetKeyDown(KeyCode.H) && (cycle.Active || autoWatchUntil >= 0.0))
+			// After a cut off transformation H to switch auto battle on is no stop, H to switch it off is.
+			if (Application.isFocused && Input.GetKeyDown(KeyCode.H) && (!cycle.Cut || autoWas) && (cycle.Active || autoWatchUntil >= 0.0))
 			{
 				RimuruNote("CYCLE stopped by H");
 				cycle.Reset();
@@ -198,6 +216,18 @@ internal sealed partial class InputHelper
 			bool shift = Application.isFocused && (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift));
 			if (moving || shift) movedAt = Now;
 			TraceCycle(player);
+			if (cycle.Cut)
+			{
+				// Out of the form until the cooldown is over: my own keys and preset rules work as without this mode.
+				CutAuto(player, auto);
+				RimuruCycleStep(player, form, igoreusBuff, clean: false, paused: false);
+				if (cycle.Cut)
+				{
+					if (!cfg.Repeat && !cfg.BattleRules) State("리무루 모드 · 변신 쿨타임 대기");
+					return false;
+				}
+			}
+			else { cutAutoDone = false; cutAutoTries = 0; cutAutoNext = 0.0; }
 			if (heldMask != 0) ClearHeld();
 			if (editOpen) { State("조건 편집 중 · 저장 후 재개"); return true; }
 			if (!listening) { State("AI 감지 연결 실패"); return true; }
@@ -314,6 +344,15 @@ internal sealed partial class InputHelper
 		RimuruNote("AUTO pressed: " + (PressAuto?.Invoke() ?? "no function"));
 	}
 
+	private void CutAuto(ZEntity player, bool auto)
+	{
+		if (auto) { cutAutoDone = true; return; }
+		if (cutAutoDone || cutAutoTries >= 3 || Now < cutAutoNext || player.GetAttrState() == EActorState.ActorStateDead) return;
+		cutAutoTries++;
+		cutAutoNext = Now + 700.0;
+		RimuruNote("AUTO pressed while waiting: " + (PressAuto?.Invoke() ?? "no function"));
+	}
+
 	// A new begin time in the server's cooldown list is a cast.
 	private void CountIgoreus(bool fast)
 	{
@@ -341,8 +380,10 @@ internal sealed partial class InputHelper
 	private double TransformLeft()
 	{
 		CDData cd = RimuruCd(RimuruCycle.Transform);
-		if (cd != null) return CdLeft(cd);
-		return TransformCast(out long begin, out int length) && serverOffset > 0.0 ? Math.Max(0.0, begin + length - (Now + serverOffset)) / 1000.0 : 0.0;
+		bool cast = TransformCast(out long begin, out int length);
+		if (cd != null) { if (cast) transformGameBegin = begin; return CdLeft(cd); }
+		if (cast && !formNow && begin == transformGameBegin) return 0.0;
+		return cast && serverOffset > 0.0 ? Math.Max(0.0, begin + length - (Now + serverOffset)) / 1000.0 : 0.0;
 	}
 
 	private bool TransformCast(out long begin, out int length)
@@ -379,7 +420,10 @@ internal sealed partial class InputHelper
 		int skill = player.GetSkillId();
 		if (keys == traceKeys && skill == traceSkill) return;
 		traceKeys = keys; traceSkill = skill;
-		RimuruNote(string.Format(CultureInfo.InvariantCulture, "TRACE {0} skill={1} transform={2:0.0} keys={3}", cycle.Now, skill, TransformLeft(), keys == "" ? "none" : keys.Trim()));
+		double px = api.PlayerState.Position.X, pz = api.PlayerState.Position.Z;
+		double moved = Math.Sqrt((px - traceX) * (px - traceX) + (pz - traceZ) * (pz - traceZ));
+		traceX = px; traceZ = pz;
+		RimuruNote(string.Format(CultureInfo.InvariantCulture, "TRACE {0} skill={1} transform={2:0.0} keys={3} moved={4:0.00}{5}", cycle.Now, skill, TransformLeft(), keys == "" ? "none" : keys.Trim(), moved, Application.isFocused ? "" : " unfocused"));
 	}
 
 	private static int BaseSkill(int id) => id > 99999 ? id / 100 : id;
@@ -402,12 +446,55 @@ internal sealed partial class InputHelper
 		return igoreusCount = Math.Clamp(cd.Progress * max, (double)cd.CdCurLayer, Math.Min(max, cd.CdCurLayer + 0.999));
 	}
 
+	private const string CycleFile = "rimuru_cycle.lua";
+	private string cycleText = "";
+	private double nextCycleLook;
+
+	// Looks once a second for a changed script in the data folder, so the rules can be changed without a restart.
+	private void LoadCycleScript()
+	{
+		if (Now < nextCycleLook || !api.Lua.Ready) return;
+		nextCycleLook = Now + 1000.0;
+		string text;
+		try { text = Encoding.UTF8.GetString(api.Data.Read(CycleFile) ?? Array.Empty<byte>()).TrimStart('\uFEFF'); }
+		catch { text = ""; }
+		if (text == cycleText) return;
+		cycleText = text;
+		cycle.Script = null;
+		if (cycle.Active) cycle.Reset();
+		if (text.Trim() == "") { RimuruNote("LUA none, built-in rules"); return; }
+		try
+		{
+			api.Lua.DoString("rawset(_G, '__rim_c', nil) rawset(_G, '__rim_cyc', nil)");
+			api.Lua.DoString(text);
+			api.Lua.DoString("rawset(_G, '__rim_cyc_out', type(rawget(_G, '__rim_cyc')))");
+			if (api.Lua.ReadGlobalString("__rim_cyc_out") != "function") { RimuruNote("LUA not loaded, built-in rules"); return; }
+			cycle.Script = RunCycleScript;
+			RimuruNote("LUA loaded, " + text.Length + " characters");
+		}
+		catch (Exception ex) { RimuruNote("LUA error, built-in rules: " + ex.Message); }
+	}
+
+	private string? RunCycleScript(string args)
+	{
+		try
+		{
+			api.Lua.DoString("rawset(_G, '__rim_cyc_out', '') local ok, r = pcall(rawget(_G, '__rim_cyc'), {" + args + "}) rawset(_G, '__rim_cyc_out', (ok and '' or 'ERROR ') .. tostring(r))");
+			string r = api.Lua.ReadGlobalString("__rim_cyc_out") ?? "";
+			if (r != "" && !r.StartsWith("ERROR ")) return r;
+			RimuruNote("LUA failed, built-in rules: " + r);
+		}
+		catch (Exception ex) { RimuruNote("LUA failed, built-in rules: " + ex.Message); }
+		return null;
+	}
+
 	// True while the Igoreus cycle owns the frame.
 	private bool RimuruCycleStep(ZEntity player, bool form, bool buff, bool clean, bool paused, bool soon = false, bool noTarget = false)
 	{
 		CDData igoreus = RimuruCd(RimuruCycle.Igoreus);
 		double transformLeft = TransformLeft();
 		cycle.Log = RimuruNote;
+		LoadCycleScript();
 		double charges = IgoreusCharges(igoreus);
 		bool was = cycle.Active;
 		int want = cycle.Tick(new RimuruCycle.Sense
@@ -425,14 +512,17 @@ internal sealed partial class InputHelper
 		if (cycle.Active) State("리무루 모드 · " + (paused ? "이동 중 멈춤" : "이그레우스 쓰고 다시 변신"));
 		if (want == 0) return cycle.Active || cycle.Waiting;
 		int slot = ImagineSlot(player, want);
-		if (slot > 0) PressRimuru(player, slot, want);
+		if (slot > 0)
+		{
+			if (PressRimuru(player, slot, want) && want == RimuruCycle.Igoreus) cycle.IgoreusPressed();
+		}
 		else if (lastPressNote != "NO SLOT " + want) RimuruNote(lastPressNote = "NO SLOT " + want);
 		return cycle.Active;
 	}
 
 	// Same way of pressing as the preset rules (RepeatStep): the id of the slot if the game gives one, else the slot alone.
 	// While transformed the id by slot can be missing although the slot data has the skill, so both are looked at.
-	private void PressRimuru(ZEntity player, int slot, int want)
+	private bool PressRimuru(ZEntity player, int slot, int want)
 	{
 		int raw = ZBattleUtils.GetSkillIdBySlot(player, slot);
 		int data = ResolveId(0, slot);
@@ -440,9 +530,10 @@ internal sealed partial class InputHelper
 		string note = $"PRESS slot={slot} want={want} raw={raw} data={data}" + (match ? "" : " REFUSED");
 		if (note != lastPressNote) RimuruNote(lastPressNote = note);
 		// Only ever press the skill that was planned, whatever else the slot may hold at that moment.
-		if (!match) return;
+		if (!match) return false;
 		if (raw > 0) ZBattleUtils.InputSkillBySlot(player, slot, raw);
 		else RequestCurrent(player, slot, data);
+		return true;
 	}
 
 	private static string RimuruName(Act a) => a switch { Act.Dash => "돌진참", Act.Clone => "분신", Act.Lance => "염광 관류", Act.Megiddo => "메기도", _ => "평타" };
