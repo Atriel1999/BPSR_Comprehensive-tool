@@ -286,10 +286,14 @@ internal sealed partial class InputHelper : IDisposable
 		}
 	}
 
-	public bool Running => enabled || cfg.Repeat || cfg.BattleRules || cfg.Rimuru;
+	public bool Running => enabled || cfg.Repeat || cfg.BattleRules || cfg.Rimuru || ModesOn;
 
 	public string CardStatus()
 	{
+		if (ModesOn)
+		{
+			return "직업 모드 켜짐";
+		}
 		if (cfg.Rimuru)
 		{
 			return "리무루 모드 켜짐";
@@ -466,7 +470,7 @@ internal sealed partial class InputHelper : IDisposable
 		{
 			return lastAction;
 		}
-		if (cfg.Repeat || cfg.BattleRules || cfg.Rimuru)
+		if (cfg.Repeat || cfg.BattleRules || cfg.Rimuru || ModesOn)
 		{
 			return repeatState;
 		}
@@ -639,7 +643,7 @@ internal sealed partial class InputHelper : IDisposable
 		}), Btn("?", delegate
 		{
 			ShowTopic(2);
-		}, 34)), Row(Txt(() => "리무루 모드", 225, strong: true), new ToggleElement(() => "", () => cfg.Rimuru, delegate(bool v)
+		}, 34)), ModesUI(Col(Row(Txt(() => "리무루 모드", 225, strong: true), new ToggleElement(() => "", () => cfg.Rimuru, delegate(bool v)
 		{
 			SetRimuru(v);
 			Save();
@@ -653,7 +657,7 @@ internal sealed partial class InputHelper : IDisposable
 		}), Btn("?", delegate
 		{
 			ShowTopic(4);
-		}, 34)), Txt(() => "반복 입력 설정", 0, strong: true), Row(items), Row(Txt(() => "입력 간격", 120), Btn("−", delegate
+		}, 34)))), Txt(() => "반복 입력 설정", 0, strong: true), Row(items), Row(Txt(() => "입력 간격", 120), Btn("−", delegate
 		{
 			Interval(-5);
 		}, 48), Txt(() => cfg.Ms + " ms", 78, strong: true), Btn("+", delegate
@@ -1105,7 +1109,7 @@ internal sealed partial class InputHelper : IDisposable
 				EditModeDragOnly = false,
 				DismissOnOutsideClick = false
 			};
-			HudElement[] items = Enumerable.Range(0, 6).Select((Func<int, HudElement>)((int n) => Txt(() => (topic >= 0) ? topics[topic][n] : "", 0, n == 0))).Append(Btn("닫기", HideTopic))
+			HudElement[] items = Enumerable.Range(0, 6).Select((Func<int, HudElement>)((int n) => new TextElement(() => TopicLine(n), null, n == 0, 0f))).Append(Btn("닫기", HideTopic))
 				.ToArray();
 			menuHelp = api.Windows.Register(new WindowRegistration(spec, Col(items), null, null, HideTopic));
 		}
@@ -1317,6 +1321,7 @@ internal sealed partial class InputHelper : IDisposable
 		{
 			return;
 		}
+		ScanModes();
 		if (editOpen && editingRule && kind >= 5)
 		{
 			StormTick();
@@ -1338,7 +1343,8 @@ internal sealed partial class InputHelper : IDisposable
 				AutoStep();
 			}
 			bool rimuru = cfg.Rimuru && RimuruStep();
-			if (!rimuru && (cfg.Repeat || cfg.BattleRules))
+			bool mode = !rimuru && ModesOn && ModeStep();
+			if (!rimuru && !mode && (cfg.Repeat || cfg.BattleRules))
 			{
 				RepeatStep();
 			}
@@ -1547,6 +1553,8 @@ internal sealed partial class InputHelper : IDisposable
 		burst.Reset();
 		StopAi();
 		FlushRimuru(force: true);
+		SyncHooks();
+		FlushMode(force: true);
 		try
 		{
 			tap.Release();
@@ -1834,6 +1842,7 @@ internal sealed partial class InputHelper : IDisposable
 		}
 		ForgetAi();
 		LeaveRimuru();
+		LeaveMode();
 		if (editOpen)
 		{
 			Cancel();
@@ -1841,6 +1850,7 @@ internal sealed partial class InputHelper : IDisposable
 		SetEnabled(value: false);
 		ClearHeld();
 		cfg = new Settings();
+		SyncHooks();
 		SyncRate();
 		nextIdleCheck = 0.0;
 		ResetRoute();
@@ -1888,6 +1898,7 @@ internal sealed partial class InputHelper : IDisposable
 				}
 			}
 			Load();
+			cfg.MoveOldModes();
 			invalidProfile = saveError != "";
 			if (!invalidProfile)
 			{
@@ -1906,10 +1917,11 @@ internal sealed partial class InputHelper : IDisposable
 			{
 				SetEnabled(value: true);
 			}
-			if (cfg.Repeat || cfg.BattleRules || cfg.Rimuru)
+			if (cfg.Repeat || cfg.BattleRules || cfg.Rimuru || ModesOn)
 			{
 				StartRepeat(cfg.Repeat);
 			}
+			SyncHooks();
 		}
 		panel?.MarkDirty();
 	}
@@ -2006,7 +2018,7 @@ internal sealed partial class InputHelper : IDisposable
 		RefreshBattleMask();
 		SyncRate();
 		nextIdleCheck = 0.0;
-		State((on || cfg.BattleRules || cfg.Rimuru) ? "대기" : "꺼짐");
+		State((on || cfg.BattleRules || cfg.Rimuru || ModesOn) ? "대기" : "꺼짐");
 	}
 
 	private void State(string text)

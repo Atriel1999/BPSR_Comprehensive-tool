@@ -2173,7 +2173,7 @@ end)
 		// ally imagines: test view for now (party order, equipped imagines, uses seen)
 		HudElement ally = new ColumnElement(new HudElement[3]
 		{
-			new BubbleElement(new ColumnElement(new HudElement[8]
+			new BubbleElement(new ColumnElement(new HudElement[7]
 			{
 				Sw(() => L("파티원 이매진 쿨타임 표시"), () => _ally.On, delegate(bool v)
 				{
@@ -2188,11 +2188,6 @@ end)
 				Slider("원 크기", "ally_size", 36, 20, 80, _ally.Rebuild),
 				Slider("줄 간격", "ally_gap", 52, 20, 120, _ally.Rebuild),
 				Slider("원 사이 간격", "ally_space", 4, 0, 40, _ally.Rebuild),
-				Sw(() => L("게임 파티창에 내 줄도 있음 (그 줄은 비워 둠)"), () => _ally.SelfRow, delegate(bool v)
-				{
-					_cfg?.Set("ally_self_row", v);
-					_cfg?.SaveQuiet();
-				}),
 				new TextElement(() => L("스텔라 레이아웃 편집에서 원 창을 게임 파티창 이름 왼쪽으로 옮기고, 줄 간격을 파티창 줄에 맞춰요"), () => Muted(), Emphasis: false, 560f, TextAlign.Left, Shadow: false, 11),
 				new TextElement(() => L("기본 이매진 2개만 · 근처에 없는 파티원은 원 없음 · 쿨타임은 쓰는 걸 본 순간부터 게임 표 값으로 세요(남의 쿨감은 모름)"), () => Muted(), Emphasis: false, 560f, TextAlign.Left, Shadow: false, 11)
 			}, 6f))

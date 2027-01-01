@@ -313,9 +313,6 @@ end)
 
 	public int Space => Math.Clamp(_cfg()?.Get("ally_space", 4) ?? 4, 0, 40);
 
-	/// <summary>The game's party list also has a row for me: keep that row empty so the rows line up.</summary>
-	public bool SelfRow => _cfg()?.Get("ally_self_row", false) ?? false;
-
 	public void Init()
 	{
 		Hook();
@@ -661,7 +658,7 @@ end)
 			FlushLog(now);
 			return;
 		}
-		_members = list;
+		_members = PartyListOrder(list);
 		_tier = tiers;
 		_party = new HashSet<long>(from m in list
 			where !m.Self
@@ -704,6 +701,56 @@ end)
 		}
 		FlushLog(now);
 	}
+
+	// char ids in the order of the game's party list. team_view fills its rows from team_vm.GetTeamMemData(): enterTime, then charId
+	// (bytecode checked 01-01). PartyRoster's slots put me first, so they do not match that list. Local data only, no server call.
+	private const string OrderLua = @"
+local o = {}
+pcall(function()
+  for _, m in ipairs(Z.VMMgr.GetVM('team').GetTeamMemData()) do o[#o + 1] = string.format('%d', math.floor(tonumber(m.charId) or 0)) end
+end)
+rawset(_G, '__ai_order', table.concat(o, ','))
+";
+
+	/// <summary>The members in the order of the game's party list; the last known order is kept while it cannot be read.</summary>
+	private List<Member> PartyListOrder(List<Member> list)
+	{
+		if (list.Count < 2)
+		{
+			return list;
+		}
+		try
+		{
+			if (_s.Lua.Ready && _s.ClientState.Phase == GamePhase.World)
+			{
+				_s.Lua.DoString(OrderLua);
+				List<long> ids = new List<long>();
+				foreach (string id in (_s.Lua.ReadGlobalString("__ai_order") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries))
+				{
+					if (long.TryParse(id, NumberStyles.Integer, CultureInfo.InvariantCulture, out long v))
+					{
+						ids.Add(v);
+					}
+				}
+				if (ids.Count > 0)
+				{
+					_order = ids;
+				}
+			}
+		}
+		catch
+		{
+		}
+		List<long> order = _order;
+		// entity id = char id << 16 | kind; OrderBy is stable, so unknown members keep the roster order at the end
+		return list.OrderBy(delegate(Member m)
+		{
+			int k = order.IndexOf(m.Ent >> 16);
+			return (k < 0) ? int.MaxValue : k;
+		}).ToList();
+	}
+
+	private List<long> _order = new List<long>();
 
 	/// <summary>Each nearby member's cooldown speed buffs, reset buffs and attr 11960 through Lua (read only).</summary>
 	private void ReadBuffs(List<Member> list, long now)
@@ -830,17 +877,13 @@ end)
 		}
 	}
 
-	/// <summary>Rows as shown: the party order, with or without my own row.</summary>
+	/// <summary>Rows as shown: the party order. The game's party list always has my row too, so that row stays empty (user 01-01).</summary>
 	private Member? RowMember(int row)
 	{
 		List<Member> list = _members;
 		int k = 0;
 		foreach (Member m in list)
 		{
-			if (m.Self && !SelfRow)
-			{
-				continue;
-			}
 			if (k == row)
 			{
 				return m.Self ? null : m;
@@ -1527,10 +1570,6 @@ end)
 		int row = 0;
 		foreach (Member m in _members)
 		{
-			if (m.Self && !SelfRow)
-			{
-				continue;
-			}
 			row++;
 			sb.Append(row.ToString(CultureInfo.InvariantCulture) + "줄  " + m.Name);
 			if (m.Self)

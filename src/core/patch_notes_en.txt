@@ -1,3 +1,14 @@
+# 4.0.0 | 2027-01-01
+- Class mode (Auto Helper, new): pick a class from the list and it chooses the skill order during Auto Battle
+- Skyward mode (new): watches Courage, Sharp and Chasing Step of Skyward Wind Knight and uses skills, ultimate and imagines in order
+- Skyward mode: skip the Skyfall follow-up and first leap, Instant Edge without leap (separate switches, on at first)
+- Class mode files (.lua) add more classes and their switches to the list
+- Party imagines: rows follow the order of the game's party list, and my own row always stays empty
+- Extreme Helper: new name of Extreme Elite Target, now split into Elite Target and Gimmick Guide
+- Gimmick Guide (new): numbered pings on the hidden footprints of Illusion-Shroud - Moonveil Wilds (whole party when you lead it, otherwise only you)
+- Gimmick Guide: shows who swaps colours with whom in Barren Courtyard, and can send it to local or party chat (off at first)
+- Gimmick Guide: core absorb gauge and energy shield gauge for Illusion-Shroud - Dragon Claw Valley
+
 # 3.9.1 | 2026-12-29
 - Rimuru mode: fixed Igoreus giving no buff after leaving the form
 - Rimuru mode: when the transformation is cut off, it keeps fighting with Auto Battle and transforms again once the cooldown ends

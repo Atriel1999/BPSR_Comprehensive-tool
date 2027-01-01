@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json.Serialization;
 
 namespace PassionTrace;
 
@@ -18,6 +19,28 @@ internal sealed class Settings
 
 	// Rimuru mode leaves the transformation to cast Igoreus and transforms again
 	public bool RimuruIgoreus { get; set; } = true;
+
+	// Class modes from files (auto_modes): ids of those that are on, switches as "id.key", and the one shown in the panel
+	public List<string> Modes { get; set; } = new List<string>();
+	public Dictionary<string, bool> ModeSwitches { get; set; } = new Dictionary<string, bool>();
+	public string? ShownMode { get; set; }
+
+	// Skyward mode before it was a file (3.9.1.2 to 3.9.1.5); only read
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? Nanmu { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? NanmuNoFollowUp { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? NanmuAir { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? NanmuAirEdge { get; set; }
+
+	public void MoveOldModes()
+	{
+		Modes ??= new List<string>();
+		ModeSwitches ??= new Dictionary<string, bool>();
+		if (Nanmu == true && !Modes.Contains("nanmu")) { Modes.Add("nanmu"); ShownMode ??= "nanmu"; }
+		if (NanmuNoFollowUp is bool a) ModeSwitches.TryAdd("nanmu.follow", a);
+		if (NanmuAir is bool b) ModeSwitches.TryAdd("nanmu.air", b);
+		if (NanmuAirEdge is bool c) ModeSwitches.TryAdd("nanmu.airedge", c);
+		Nanmu = NanmuNoFollowUp = NanmuAir = NanmuAirEdge = null;
+	}
 
 	public int Ms { get; set; } = 40;
 

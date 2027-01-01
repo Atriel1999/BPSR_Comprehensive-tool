@@ -92,7 +92,7 @@ internal sealed partial class InputHelper
 
 	private double nextRimuruLog, nextRimuruStats, fastSeen = -1.0, fastSpeed = 1.0, serverOffset, nextFastNote;
 
-	private bool WantsAi => (cfg.BattleRules && battleMask != 0) || cfg.Rimuru;
+	private bool WantsAi => (cfg.BattleRules && battleMask != 0) || cfg.Rimuru || ModesOn;
 
 	private void SetRimuru(bool on)
 	{
@@ -199,7 +199,7 @@ internal sealed partial class InputHelper
 			if (player == null || (!cycle.Active && (!form || !auto)))
 			{
 				if (rimuruActive) LeaveRimuru();
-				if (!cfg.Repeat && !cfg.BattleRules) State(form ? "리무루 모드 · 자동전투 대기" : "리무루 모드 · 변신 대기");
+				if (!cfg.Repeat && !cfg.BattleRules && !(ModesOn && modeHere != null)) State(form ? "리무루 모드 · 자동전투 대기" : "리무루 모드 · 변신 대기");
 				return false;
 			}
 			if (!form && rimuruActive) LeaveRimuru();
